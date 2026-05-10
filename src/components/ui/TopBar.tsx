@@ -306,6 +306,31 @@ export default function TopBar() {
           </button>
           
           <div className="w-px h-[24px] bg-white/10 mx-[10px]" />
+
+          {/* Add Human Scale Reference */}
+          <button
+            id="add-human-btn"
+            onClick={() => {
+              const humanId = 'human-' + Date.now().toString(36) + '-' + Math.random().toString(36).substring(2, 6);
+              addObject({
+                id: humanId,
+                name: 'Human Reference',
+                type: 'human-scale',
+                position: [0, 0, 0],
+                rotation: [0, 0, 0],
+                scale: [1, 1, 1],
+                dimensions: { width: 0.45, height: 1.75, depth: 0.25 },
+                material: { name: 'Human', color: '#4a6fa5' },
+                visible: true,
+              });
+            }}
+            title="Place a 1.75m human figure for scale reference"
+            className="bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 font-geist text-[12px] font-medium tracking-wide px-[14px] py-[7px] rounded-full transition-all duration-300 flex items-center gap-[6px] whitespace-nowrap"
+          >
+            <span className="icon text-[16px]">person</span>
+            Human
+          </button>
+
           <button
             id="create-building-btn"
             onClick={() => setShowCreateModal(!showCreateModal)}

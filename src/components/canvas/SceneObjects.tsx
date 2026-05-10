@@ -6,6 +6,7 @@ import type { ThreeEvent } from '@react-three/fiber';
 import { TransformControls } from '@react-three/drei';
 import { useUIStore } from '../../store/useUIStore';
 import ModelRenderer from './ModelRenderer';
+import HumanScaleFigure from './HumanScaleFigure';
 
 const ObjectTransformControls = ({ 
   objectRef, 
@@ -536,6 +537,15 @@ export default function SceneObjects() {
             }
             return (
               <PlaceholderMesh
+                key={obj.id}
+                object={obj}
+                isSelected={isSelected}
+                objRef={objRef}
+              />
+            );
+          case 'human-scale':
+            return (
+              <HumanScaleFigure
                 key={obj.id}
                 object={obj}
                 isSelected={isSelected}

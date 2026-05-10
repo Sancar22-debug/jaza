@@ -5,6 +5,7 @@ import MagicWandBar from './MagicWandBar';
 import ContextMenu from './ContextMenu';
 import KeyboardShortcuts from './KeyboardShortcuts';
 import TransformDeltaOverlay from './TransformDeltaOverlay';
+import AIArchitectPanel from './AIArchitectPanel';
 
 export default function UIOverlay() {
   return (
@@ -16,6 +17,7 @@ export default function UIOverlay() {
       <ContextMenu />
       <KeyboardShortcuts />
       <TransformDeltaOverlay />
+      <AIArchitectPanel />
     </div>
   );
 }

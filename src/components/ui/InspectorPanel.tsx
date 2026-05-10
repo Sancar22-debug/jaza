@@ -161,7 +161,7 @@ export default function InspectorPanel() {
             {sel ? (
               <motion.div key={sel.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} className="flex flex-col gap-[24px]">
                 <div className="flex items-center gap-[8px]">
-                  <span className="icon text-primary text-[18px]">{sel.type === 'terrain' ? 'landscape' : sel.type === 'osm-building' ? 'apartment' : sel.type === 'ai-mesh' ? 'auto_awesome' : 'cube'}</span>
+                  <span className="icon text-primary text-[18px]">{sel.type === 'terrain' ? 'landscape' : sel.type === 'osm-building' ? 'apartment' : sel.type === 'ai-mesh' ? 'auto_awesome' : sel.type === 'human-scale' ? 'person' : 'cube'}</span>
                   <span className="font-geist text-[13px] text-on-surface truncate flex-1">{sel.name}</span>
                 </div>
 

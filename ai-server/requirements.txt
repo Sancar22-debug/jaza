@@ -1,0 +1,8 @@
+fastapi>=0.110.0
+uvicorn>=0.29.0
+torch>=2.0.0
+torchvision>=0.15.0
+trimesh>=4.0.0
+numpy>=1.24.0
+pillow>=10.0.0
+shap-e @ git+https://github.com/openai/shap-e.git
