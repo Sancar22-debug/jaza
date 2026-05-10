@@ -1,8 +1,10 @@
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { MapContainer, TileLayer, useMap, useMapEvents, Polygon, Polyline, Marker } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import '@geoman-io/leaflet-geoman-free';
+import '@geoman-io/leaflet-geoman-free/dist/leaflet-geoman.css';
 
 // Fix for default Leaflet icon issues in React
 delete (L.Icon.Default.prototype as any)._getIconUrl;
@@ -12,64 +14,174 @@ L.Icon.Default.mergeOptions({
   shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
 });
 
+function MeasurementOverlays({ polygons }: { polygons: L.LatLng[][] }) {
+  if (!polygons || polygons.length === 0) return null;
+
+  const markers = [];
+  
+  for (let polyIdx = 0; polyIdx < polygons.length; polyIdx++) {
+    const points = polygons[polyIdx];
+    if (!points || points.length < 2) continue;
+
+    for (let i = 0; i < points.length; i++) {
+      const p1 = points[i];
+      const isLast = i === points.length - 1;
+      if (isLast && points.length < 3) continue;
+      
+      const p2 = isLast ? points[0] : points[i + 1];
+      
+      if (!p1 || !p2 || p1.lat === undefined || p2.lat === undefined) continue;
+
+      const distance = p1.distanceTo(p2);
+      const center = L.latLng((p1.lat + p2.lat) / 2, (p1.lng + p2.lng) / 2);
+      
+      const icon = L.divIcon({
+        className: 'bg-transparent border-none',
+        html: `<div class="bg-black/60 backdrop-blur-md text-primary font-mono text-[11px] font-semibold px-[6px] py-[2px] rounded border border-white/10 shadow-[0_2px_10px_rgba(0,0,0,0.5)]" style="transform: translate(-50%, -50%); width: max-content;">${distance.toFixed(1)}m</div>`,
+        iconSize: [0, 0],
+        iconAnchor: [0, 0],
+      });
+
+      markers.push(<Marker key={`${polyIdx}-${i}-${p1.lat}-${p2.lat}`} position={center} icon={icon} interactive={false} />);
+    }
+  }
+
+  return <>{markers}</>;
+}
+
 interface MapSelectorModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onImport: (bounds: L.LatLngBounds, footprint?: L.LatLng[]) => void;
+  onImport: (bounds: L.LatLngBounds, footprints?: L.LatLng[][]) => void;
 }
 
-// A helper component to read the bounds and handle drawing
-function MapInteractionHandler({ 
-  setBounds, 
-  polygonPoints, 
-  setPolygonPoints 
-}: { 
-  setBounds: (b: L.LatLngBounds) => void,
-  polygonPoints: L.LatLng[],
-  setPolygonPoints: (pts: L.LatLng[]) => void
-}) {
+function GeomanSetup({ onShapesUpdate }: { onShapesUpdate: (pts: L.LatLng[][]) => void }) {
   const map = useMap();
 
   useEffect(() => {
-    // Initial bounds
-    setBounds(map.getBounds());
+    // Add Geoman controls
+    map.pm.addControls({
+      position: 'topleft',
+      drawMarker: false,
+      drawCircleMarker: false,
+      drawPolyline: false,
+      drawRectangle: true,
+      drawPolygon: true,
+      drawCircle: false,
+      drawText: false,
+      editMode: true,
+      dragMode: true,
+      cutPolygon: false,
+      removalMode: true,
+      rotateMode: false,
+    });
 
-    const updateBounds = () => {
-      setBounds(map.getBounds());
+    // Set geoman language and styling
+    map.pm.setPathOptions({
+      color: '#8aca8a',
+      weight: 3,
+      fillColor: '#8aca8a',
+      fillOpacity: 0.3
+    });
+
+    // Enable global snapping and measurements
+    (map.pm.setGlobalOptions as any)({
+      snappable: true,
+      snapDistance: 20,
+      measurements: { measurement: true, displayFormat: 'metric' }
+    });
+
+    const updateShapes = () => {
+      const allPolys: L.LatLng[][] = [];
+      map.eachLayer((l: any) => {
+        if (l.pm && l.pm._shape && l instanceof L.Polygon) {
+          let latlngs = l.getLatLngs();
+          if (Array.isArray(latlngs) && latlngs.length > 0) {
+            if (Array.isArray(latlngs[0])) latlngs = latlngs[0];
+            allPolys.push(latlngs as L.LatLng[]);
+          }
+        }
+      });
+      onShapesUpdate(allPolys);
     };
 
-    map.on('moveend', updateBounds);
-    map.on('zoomend', updateBounds);
+    map.on('pm:create', (e) => {
+      let layer = e.layer;
+      
+      // If it's a rectangle, convert to polygon to allow vertex editing
+      if (layer instanceof L.Rectangle) {
+        const latlngs = layer.getLatLngs();
+        layer.remove();
+        layer = L.polygon(latlngs, map.pm.getGlobalOptions().pathOptions).addTo(map);
+        (layer as any).pm.enable(); // enable editing on new layer
+        (layer as any).pm._shape = 'Polygon'; // Fix: tag it so updateShapes catches it
+      }
+
+      updateShapes();
+
+      // Listen for edits on this layer
+      layer.on('pm:edit', updateShapes);
+      layer.on('pm:dragend', updateShapes);
+      layer.on('pm:markerdrag', updateShapes); // Real-time drag update
+      layer.on('pm:drag', updateShapes); // Real-time whole polygon drag update
+    });
+
+    // Handle real-time tracking during shape drawing
+    let activeWorkingLayer: any = null;
+    map.on('pm:drawstart', (e) => {
+      activeWorkingLayer = e.workingLayer;
+    });
+    
+    const handleWorkingLayerChange = () => {
+      if (activeWorkingLayer) {
+        let latlngs = activeWorkingLayer.getLatLngs();
+        if (latlngs && latlngs.length > 0) {
+          if (Array.isArray(latlngs[0])) latlngs = latlngs[0];
+          
+          // Combine existing shapes with the one currently being drawn
+          const existingPolys: L.LatLng[][] = [];
+          map.eachLayer((l: any) => {
+            if (l.pm && l.pm._shape && l instanceof L.Polygon && l !== activeWorkingLayer) {
+              let lPts = l.getLatLngs();
+              if (Array.isArray(lPts) && lPts.length > 0) {
+                if (Array.isArray(lPts[0])) lPts = lPts[0];
+                existingPolys.push(lPts as L.LatLng[]);
+              }
+            }
+          });
+          onShapesUpdate([...existingPolys, latlngs as L.LatLng[]]);
+        }
+      }
+    };
+    
+    map.on('mousemove', handleWorkingLayerChange);
+    
+    map.on('pm:drawend', () => {
+      activeWorkingLayer = null;
+    });
+
+    map.on('pm:remove', () => {
+      // When a layer is removed, update shapes to remaining
+      updateShapes();
+    });
 
     return () => {
-      map.off('moveend', updateBounds);
-      map.off('zoomend', updateBounds);
+      map.pm.removeControls();
+      map.off('pm:create');
+      map.off('pm:remove');
+      map.off('pm:drawstart');
+      map.off('pm:drawend');
+      map.off('mousemove', handleWorkingLayerChange);
     };
-  }, [map, setBounds]);
+  }, [map, onShapesUpdate]);
 
-  useMapEvents({
-    click(e) {
-      setPolygonPoints([...polygonPoints, e.latlng]);
-    }
-  });
-
-  return (
-    <>
-      {polygonPoints.length > 1 && (
-        <Polyline positions={polygonPoints} pathOptions={{ color: '#8aca8a', weight: 3, dashArray: '5, 5' }} />
-      )}
-      {polygonPoints.length > 2 && (
-        <Polygon positions={polygonPoints} pathOptions={{ color: '#8aca8a', weight: 3, fillColor: '#8aca8a', fillOpacity: 0.3 }} />
-      )}
-    </>
-  );
+  return null;
 }
 
 export default function MapSelectorModal({ isOpen, onClose, onImport }: MapSelectorModalProps) {
-  const [bounds, setBounds] = useState<L.LatLngBounds | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
-  const [polygonPoints, setPolygonPoints] = useState<L.LatLng[]>([]);
+  const [polygons, setPolygons] = useState<L.LatLng[][]>([]);
   const mapRef = useRef<L.Map>(null);
 
   const handleSearch = async () => {
@@ -148,54 +260,38 @@ export default function MapSelectorModal({ isOpen, onClose, onImport }: MapSelec
             </div>
 
             {/* Map Area */}
-            <div className="relative flex-1 bg-black/50 overflow-hidden cursor-crosshair">
+            <div className="relative flex-1 bg-black/50 overflow-hidden">
               <MapContainer
                 center={[42.87, 74.59]} // Default Bishkek
                 zoom={16}
-                style={{ width: '100%', height: '100%', cursor: 'crosshair' }}
+                maxZoom={22}
+                style={{ width: '100%', height: '100%' }}
                 ref={mapRef}
                 zoomControl={false}
               >
-                {/* High Resolution Satellite Layer (Google Earth style) */}
+                {/* Most Recent Satellite Imagery (Google Maps) */}
                 <TileLayer
-                  url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
-                  attribution="Tiles &copy; Esri"
+                  url="https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}"
+                  attribution="&copy; Google Maps"
+                  maxNativeZoom={20}
+                  maxZoom={22}
                 />
-                {/* Overlay for Boundaries and Labels (more accurate) */}
+                {/* Overlay for Boundaries and Labels */}
                 <TileLayer
                   url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}{r}.png"
+                  maxNativeZoom={20}
+                  maxZoom={22}
                 />
-                <MapInteractionHandler 
-                  setBounds={setBounds} 
-                  polygonPoints={polygonPoints}
-                  setPolygonPoints={setPolygonPoints}
-                />
+                
+                <GeomanSetup onShapesUpdate={setPolygons} />
+                <MeasurementOverlays polygons={polygons} />
               </MapContainer>
-
-              {/* Toolbar floating over map */}
-              <div className="absolute top-[20px] left-[20px] z-[400] flex flex-col gap-[8px]">
-                <button
-                  className="w-[40px] h-[40px] rounded-full flex items-center justify-center transition-all bg-primary text-on-primary shadow-[0_0_15px_rgba(173,198,255,0.4)]"
-                  title="Draw Custom Polygon"
-                >
-                  <span className="icon">edit</span>
-                </button>
-                {polygonPoints.length > 0 && (
-                  <button
-                    onClick={() => setPolygonPoints([])}
-                    className="w-[40px] h-[40px] rounded-full flex items-center justify-center transition-all bg-error/80 text-on-error hover:bg-error backdrop-blur-md mt-[8px]"
-                    title="Clear Polygon"
-                  >
-                    <span className="icon">delete</span>
-                  </button>
-                )}
-              </div>
             </div>
 
             {/* Footer */}
             <div className="px-[20px] py-[16px] border-t border-white/10 flex items-center justify-between shrink-0 bg-black/20">
               <span className="font-geist text-[12px] text-on-surface-variant">
-                Click to draw your custom land shape. Minimum 3 points required. You can still click and drag to pan.
+                Use the drawing tools on the top left to create or edit your import area.
               </span>
               <div className="flex gap-[12px]">
                 <button
@@ -206,13 +302,15 @@ export default function MapSelectorModal({ isOpen, onClose, onImport }: MapSelec
                 </button>
                 <button
                   onClick={() => {
-                    if (polygonPoints.length >= 3) {
-                      // Compute bounds of the drawn polygon
-                      const polyBounds = L.latLngBounds(polygonPoints);
-                      onImport(polyBounds, polygonPoints);
+                    if (polygons.length > 0) {
+                      const allBounds = L.latLngBounds(polygons[0]);
+                      for (let i = 1; i < polygons.length; i++) {
+                        allBounds.extend(L.latLngBounds(polygons[i]));
+                      }
+                      onImport(allBounds, polygons);
                     }
                   }}
-                  disabled={polygonPoints.length < 3}
+                  disabled={polygons.length === 0}
                   className="bg-primary hover:bg-primary-container text-on-primary px-[24px] py-[10px] rounded-lg font-geist text-[14px] font-semibold transition-colors shadow-[0_0_15px_rgba(173,198,255,0.2)] disabled:opacity-50"
                 >
                   Import Area

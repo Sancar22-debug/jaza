@@ -16,15 +16,19 @@ export default function ContextMenu() {
   const contextMenu = useSceneStore((s) => s.contextMenu);
   const closeContextMenu = useSceneStore((s) => s.closeContextMenu);
   const objects = useSceneStore((s) => s.objects);
-  const copyObject = useSceneStore((s) => s.copyObject);
-  const pasteObject = useSceneStore((s) => s.pasteObject);
-  const duplicateObject = useSceneStore((s) => s.duplicateObject);
-  const removeObject = useSceneStore((s) => s.removeObject);
+  const copySelected = useSceneStore((s) => s.copySelected);
+  const pasteObjects = useSceneStore((s) => s.pasteObjects);
+  const duplicateSelected = useSceneStore((s) => s.duplicateSelected);
+  const deleteSelected = useSceneStore((s) => s.deleteSelected);
+  const updateObjects = useSceneStore((s) => s.updateObjects);
   const clipboard = useSceneStore((s) => s.clipboard);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const obj = contextMenu ? objects.find((o) => o.id === contextMenu.objectId) : null;
-  const isLocked = obj?.locked ?? false;
+  const selectedObjs = contextMenu ? objects.filter((o) => contextMenu.objectIds.includes(o.id)) : [];
+  const obj = selectedObjs.length > 0 ? selectedObjs[0] : null;
+  const isMulti = selectedObjs.length > 1;
+  const isLocked = selectedObjs.every(o => o.locked);
+  const isVisible = selectedObjs.some(o => o.visible);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -53,35 +57,35 @@ export default function ContextMenu() {
       icon: 'content_copy',
       label: 'Copy',
       shortcut: 'Ctrl+C',
-      action: () => { copyObject(contextMenu.objectId); closeContextMenu(); },
+      action: () => { copySelected(); closeContextMenu(); },
     },
     {
       icon: 'content_paste',
       label: 'Paste',
       shortcut: 'Ctrl+V',
-      action: () => { pasteObject(); closeContextMenu(); },
-      disabled: !clipboard,
+      action: () => { pasteObjects(); closeContextMenu(); },
+      disabled: !clipboard || clipboard.length === 0,
     },
     {
       icon: 'content_copy',
       label: 'Duplicate',
       shortcut: 'Ctrl+D',
-      action: () => { duplicateObject(contextMenu.objectId); closeContextMenu(); },
+      action: () => { duplicateSelected(); closeContextMenu(); },
       dividerAfter: true,
     },
     {
       icon: isLocked ? 'lock_open' : 'lock',
       label: isLocked ? 'Unlock' : 'Lock',
       action: () => {
-        useSceneStore.getState().updateObject(contextMenu.objectId, { locked: !isLocked });
+        updateObjects(contextMenu.objectIds, { locked: !isLocked });
         closeContextMenu();
       },
     },
     {
-      icon: obj.visible ? 'visibility_off' : 'visibility',
-      label: obj.visible ? 'Hide' : 'Show',
+      icon: isVisible ? 'visibility_off' : 'visibility',
+      label: isVisible ? 'Hide' : 'Show',
       action: () => {
-        useSceneStore.getState().updateObject(contextMenu.objectId, { visible: !obj.visible });
+        updateObjects(contextMenu.objectIds, { visible: !isVisible });
         closeContextMenu();
       },
       dividerAfter: true,
@@ -90,8 +94,8 @@ export default function ContextMenu() {
       icon: 'delete',
       label: 'Delete',
       shortcut: 'Del',
-      action: () => { removeObject(contextMenu.objectId); closeContextMenu(); },
-      disabled: isLocked,
+      action: () => { deleteSelected(); closeContextMenu(); },
+      disabled: selectedObjs.some(o => o.locked),
       danger: true,
     },
   ];
@@ -115,10 +119,19 @@ export default function ContextMenu() {
           {/* Header */}
           <div className="px-[12px] py-[6px] border-b border-white/5">
             <div className="flex items-center gap-[6px]">
-              <span className="icon text-primary text-[14px]">
-                {obj.type === 'terrain' ? 'landscape' : obj.type === 'osm-building' ? 'apartment' : obj.type === 'ai-mesh' ? 'auto_awesome' : 'cube'}
-              </span>
-              <span className="font-geist text-[11px] text-on-surface-variant truncate">{obj.name}</span>
+              {isMulti ? (
+                <>
+                  <span className="icon text-primary text-[14px]">layers</span>
+                  <span className="font-geist text-[11px] text-on-surface-variant truncate">{selectedObjs.length} Objects Selected</span>
+                </>
+              ) : (
+                <>
+                  <span className="icon text-primary text-[14px]">
+                    {obj.type === 'terrain' ? 'landscape' : obj.type === 'osm-building' ? 'apartment' : obj.type === 'ai-mesh' ? 'auto_awesome' : 'cube'}
+                  </span>
+                  <span className="font-geist text-[11px] text-on-surface-variant truncate">{obj.name}</span>
+                </>
+              )}
             </div>
           </div>
 

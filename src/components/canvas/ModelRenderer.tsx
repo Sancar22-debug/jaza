@@ -14,6 +14,7 @@ interface ModelRendererProps {
 export default function ModelRenderer({ object, isSelected }: ModelRendererProps) {
   const groupRef = useRef<THREE.Group>(null);
   const selectObject = useSceneStore((s) => s.selectObject);
+  const toggleSelection = useSceneStore((s) => s.toggleSelection);
   const scaleProgress = useRef(0);
 
   // Load the GLB/GLTF model
@@ -36,7 +37,11 @@ export default function ModelRenderer({ object, isSelected }: ModelRendererProps
 
   const handleClick = (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation();
-    selectObject(object.id);
+    if (e.shiftKey) {
+      toggleSelection(object.id);
+    } else {
+      selectObject(object.id);
+    }
   };
 
   // Clone the scene so each instance is independent

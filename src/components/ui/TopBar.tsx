@@ -1,7 +1,6 @@
 import { useState, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useSceneStore } from '../../store/useSceneStore';
-import { fetchBuildingFootprintsByBounds } from '../../services/overpassService';
 import { polygonToLocalCoords, polygonCentroid } from '../../utils/geoUtils';
 import MapSelectorModal from './MapSelectorModal';
 
@@ -155,10 +154,10 @@ export default function TopBar() {
   const addObject = useSceneStore((s) => s.addObject);
   const clearScene = useSceneStore((s) => s.clearScene);
 
-  const handleImportArea = useCallback(async (bounds: any, mapFootprint?: any[]) => {
+  const handleImportArea = useCallback(async (bounds: any, mapFootprints?: any[][]) => {
     setShowMapModal(false);
     setIsLoading(true);
-    setStatusMessage('Fetching buildings from OpenStreetMap...');
+    setStatusMessage('Generating 3D environment...');
 
     try {
       const centerLat = bounds.getCenter().lat;
@@ -166,64 +165,92 @@ export default function TopBar() {
       setMapCenter({ lat: centerLat, lng: centerLng });
       clearScene();
 
-      const buildings = await fetchBuildingFootprintsByBounds(
-        bounds.getSouth(),
-        bounds.getWest(),
-        bounds.getNorth(),
-        bounds.getEast(),
-        centerLat,
-        centerLng
-      );
-      
-      setStatusMessage(`Loading ${buildings.length} buildings...`);
-
       let landCenterX = 0;
       let landCenterZ = 0;
       let landWidth = 800;
       let landDepth = 800;
       let terrainFootprint: [number, number][] | undefined = undefined;
 
-      if (mapFootprint && mapFootprint.length >= 3) {
-        // Convert map footprint (LatLng) to local coordinates [x, z]
-        const polygon: [number, number][] = mapFootprint.map((p) => [p.lng, p.lat]);
-        const localCoords = polygonToLocalCoords(polygon, centerLat, centerLng);
-        
-        // Find centroid to center the terrain object
-        const centroid = polygonCentroid(localCoords);
-        landCenterX = centroid[0];
-        landCenterZ = centroid[1];
+      if (mapFootprints && mapFootprints.length > 0) {
+        // Convert all footprints to local coordinates
+        const localFootprints = mapFootprints.map(fp => {
+          const polygon: [number, number][] = fp.map((p: any) => [p.lng, p.lat]);
+          return polygonToLocalCoords(polygon, centerLat, centerLng);
+        });
 
-        // Normalize footprint relative to centroid
-        terrainFootprint = localCoords.map(([x, z]) => [
+        // Calculate areas to find the largest polygon (Land)
+        const footprintsWithArea = localFootprints.map(fp => {
+          // simple shoelace area from geoUtils (we must import calculatePolygonArea if not imported, or calculate inline)
+          // Actually, we can just calculate inline to be safe if import fails
+          let area = 0;
+          for (let i = 0; i < fp.length; i++) {
+            const j = (i + 1) % fp.length;
+            area += fp[i][0] * fp[j][1] - fp[j][0] * fp[i][1];
+          }
+          return { points: fp, area: Math.abs(area / 2) };
+        });
+
+        // Sort by area descending
+        footprintsWithArea.sort((a, b) => b.area - a.area);
+
+        const landFp = footprintsWithArea[0].points;
+        const centroid = polygonCentroid(landFp);
+        
+        // Normalize Land footprint relative to centroid
+        terrainFootprint = landFp.map(([x, z]) => [
           x - centroid[0],
           z - centroid[1],
         ]);
 
-        // Estimate width/depth for any bounding box needs
         let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
         for (const [x, z] of terrainFootprint) {
-          minX = Math.min(minX, x);
-          maxX = Math.max(maxX, x);
-          minZ = Math.min(minZ, z);
-          maxZ = Math.max(maxZ, z);
+          minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+          minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
         }
         landWidth = maxX - minX;
         landDepth = maxZ - minZ;
-      } else {
-        // Compute bounding box of all buildings to size the terrain
-        let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-        for (const b of buildings) {
-          minX = Math.min(minX, b.position[0] - 20);
-          maxX = Math.max(maxX, b.position[0] + 20);
-          minZ = Math.min(minZ, b.position[2] - 20);
-          maxZ = Math.max(maxZ, b.position[2] + 20);
-        }
 
-        const padding = 50;
-        landWidth = buildings.length > 0 ? (maxX - minX) + padding * 2 : 800;
-        landDepth = buildings.length > 0 ? (maxZ - minZ) + padding * 2 : 800;
-        landCenterX = buildings.length > 0 ? (minX + maxX) / 2 : 0;
-        landCenterZ = buildings.length > 0 ? (minZ + maxZ) / 2 : 0;
+        // Process smaller polygons as House Foundations
+        for (let i = 1; i < footprintsWithArea.length; i++) {
+          const foundationFp = footprintsWithArea[i].points;
+          const foundCentroid = polygonCentroid(foundationFp);
+          
+          // Normalize Foundation footprint relative to its OWN centroid
+          const normalizedFoundFp: [number, number][] = foundationFp.map(([x, z]) => [
+            x - foundCentroid[0],
+            z - foundCentroid[1],
+          ]);
+
+          let fMinX = Infinity, fMaxX = -Infinity, fMinZ = Infinity, fMaxZ = -Infinity;
+          for (const [x, z] of normalizedFoundFp) {
+            fMinX = Math.min(fMinX, x); fMaxX = Math.max(fMaxX, x);
+            fMinZ = Math.min(fMinZ, z); fMaxZ = Math.max(fMaxZ, z);
+          }
+          
+          // The position of the foundation must be offset by the land's centroid so they align perfectly
+          const posX = foundCentroid[0] - centroid[0];
+          const posZ = foundCentroid[1] - centroid[1];
+
+          addObject({
+            id: 'foundation-' + Date.now().toString(36) + '-' + i,
+            name: 'House Foundation',
+            type: 'osm-building', // Use osm-building to support custom extruded footprint
+            position: [posX, 0, posZ],
+            rotation: [0, 0, 0],
+            scale: [1, 1, 1],
+            dimensions: {
+              width: fMaxX - fMinX,
+              height: 3, // Default 3 meters tall
+              depth: fMaxZ - fMinZ,
+            },
+            material: {
+              name: 'Concrete',
+              color: '#d0d0d0',
+            },
+            footprint: normalizedFoundFp,
+            visible: true,
+          });
+        }
       }
 
       // Create terrain/land object first (so it renders under buildings)
@@ -249,16 +276,11 @@ export default function TopBar() {
         locked: true,
       });
 
-      // Add buildings on top
-      for (const building of buildings) {
-        addObject(building);
-      }
-
-      setStatusMessage(`✓ ${buildings.length} buildings + terrain loaded`);
+      setStatusMessage(`✓ Environment successfully loaded`);
       setTimeout(() => setStatusMessage(''), 4000);
     } catch (err) {
-      console.error('Failed to load terrain:', err);
-      setStatusMessage('Failed to load terrain. Check connection and try again.');
+      console.error('Failed to load environment:', err);
+      setStatusMessage('Failed to load environment. Check connection and try again.');
       setTimeout(() => setStatusMessage(''), 5000);
     } finally {
       setIsLoading(false);

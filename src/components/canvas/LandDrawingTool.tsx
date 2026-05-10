@@ -25,13 +25,20 @@ export default function LandDrawingTool() {
           const id = 'terrain-' + Date.now().toString(36);
           
           // Calculate centroid to center the object's origin
+          let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
           let sumX = 0, sumZ = 0;
           for (const p of points) {
              sumX += p.x;
              sumZ += p.z;
+             if (p.x < minX) minX = p.x;
+             if (p.x > maxX) maxX = p.x;
+             if (p.z < minZ) minZ = p.z;
+             if (p.z > maxZ) maxZ = p.z;
           }
           const cx = sumX / points.length;
           const cz = sumZ / points.length;
+          const w = maxX - minX;
+          const d = maxZ - minZ;
 
           // Normalize footprint to centroid
           const footprint: [number, number][] = points.map(p => [p.x - cx, p.z - cz]);
@@ -44,9 +51,9 @@ export default function LandDrawingTool() {
             rotation: [0, 0, 0],
             scale: [1, 1, 1],
             dimensions: {
-              width: 100, // Will be driven by footprint in renderer
+              width: w,
               height: 0,
-              depth: 100,
+              depth: d,
             },
             material: {
               name: 'Terrain_Ground',
@@ -127,22 +134,16 @@ export default function LandDrawingTool() {
         </mesh>
       ))}
 
-      {/* Floating help text over the cursor */}
-      {cursorPos && (
-        <group position={[cursorPos.x, cursorPos.y + 0.5, cursorPos.z]}>
+      {/* Floating help text positioned at the midpoint of the active line segment */}
+      {points.length > 0 && cursorPos && (
+        <group position={[
+          (points[points.length - 1].x + cursorPos.x) / 2, 
+          0.5, 
+          (points[points.length - 1].z + cursorPos.z) / 2
+        ]}>
           <Html center style={{ pointerEvents: 'none', whiteSpace: 'nowrap' }}>
-            <div className="bg-black/60 backdrop-blur-md px-[12px] py-[6px] rounded-lg border border-white/20 shadow-lg font-geist text-white text-[12px] flex items-center gap-[8px]">
-              {points.length > 0 && (
-                <>
-                  <span className="text-primary font-semibold">
-                    {points[points.length - 1].distanceTo(cursorPos).toFixed(1)}m
-                  </span>
-                  <div className="w-px h-[12px] bg-white/20" />
-                </>
-              )}
-              <span className="text-white/80">
-                {points.length === 0 ? 'Click to start drawing' : 'Click to add point, Enter to finish'}
-              </span>
+            <div className="bg-black/60 backdrop-blur-md px-[10px] py-[4px] rounded border border-white/10 shadow-lg font-mono text-primary text-[13px] font-semibold translate-y-[-20px]">
+              {points[points.length - 1].distanceTo(cursorPos).toFixed(1)}m
             </div>
           </Html>
         </group>

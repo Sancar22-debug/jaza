@@ -9,10 +9,14 @@ import ModelRenderer from './ModelRenderer';
 
 const ObjectTransformControls = ({ 
   objectRef, 
-  objectId 
+  objectId,
+  meshMapRef,
+  allSelectedIds,
 }: { 
   objectRef: THREE.Object3D | null; 
-  objectId: string 
+  objectId: string;
+  meshMapRef: React.MutableRefObject<Record<string, THREE.Object3D>>;
+  allSelectedIds: string[];
 }) => {
   const toolMode = useSceneStore((s) => s.toolMode);
   const updateObject = useSceneStore((s) => s.updateObject);
@@ -20,32 +24,153 @@ const ObjectTransformControls = ({
   const isTransforming = useRef(false);
   const transformRef = useRef<any>(null);
 
+  const snapSettings = useUIStore((s) => s.snapSettings);
+
+  // Store initial transforms when dragging starts
+  const initialPrimary = useRef<{ pos: THREE.Vector3; rot: THREE.Euler; scl: THREE.Vector3 } | null>(null);
+  const initialOthers = useRef<Record<string, { pos: THREE.Vector3; rot: THREE.Euler; scl: THREE.Vector3 }>>({});
+
   useEffect(() => {
     const controls = transformRef.current;
     if (!controls) return;
 
     const onDraggingChanged = (e: any) => {
-      isTransforming.current = e.value;
-      if (!e.value && objectRef) {
-        // Finished dragging, update store
+      if (e.value) {
+        // Drag started — snapshot initial transforms
+        isTransforming.current = true;
+        if (objectRef) {
+          initialPrimary.current = {
+            pos: objectRef.position.clone(),
+            rot: objectRef.rotation.clone(),
+            scl: objectRef.scale.clone(),
+          };
+        }
+        // Snapshot sibling objects
+        const others: Record<string, { pos: THREE.Vector3; rot: THREE.Euler; scl: THREE.Vector3 }> = {};
+        for (const id of allSelectedIds) {
+          if (id === objectId) continue;
+          const mesh = meshMapRef.current[id];
+          if (mesh) {
+            others[id] = {
+              pos: mesh.position.clone(),
+              rot: mesh.rotation.clone(),
+              scl: mesh.scale.clone(),
+            };
+          }
+        }
+        initialOthers.current = others;
+      } else {
+        // Drag ended — commit all transforms to the store
+        isTransforming.current = false;
         setTransformDelta(null);
-        updateObject(objectId, {
-          position: objectRef.position.toArray(),
+        if (!objectRef) return;
+
+        const newScale = objectRef.scale.toArray() as [number, number, number];
+        const updates: Partial<SceneObject> = {
+          position: objectRef.position.toArray() as [number, number, number],
           rotation: [objectRef.rotation.x, objectRef.rotation.y, objectRef.rotation.z],
-          scale: objectRef.scale.toArray(),
-        });
+          scale: newScale,
+        };
+
+        // Bake scale into dimensions for specific types
+        const obj = useSceneStore.getState().objects.find(o => o.id === objectId);
+        if (obj && obj.type === 'building') {
+          updates.dimensions = {
+            width: newScale[0],
+            height: newScale[1],
+            depth: newScale[2],
+          };
+        } else if (obj && (obj.type === 'terrain' || obj.type === 'osm-building')) {
+          updates.dimensions = {
+            width: obj.dimensions.width * newScale[0],
+            height: obj.dimensions.height * newScale[1],
+            depth: obj.dimensions.depth * newScale[2],
+          };
+          if (obj.footprint) {
+            updates.footprint = obj.footprint.map(([x, z]) => [x * newScale[0], z * newScale[2]]);
+          }
+          updates.scale = [1, 1, 1];
+          objectRef.scale.set(1, 1, 1);
+        }
+        updateObject(objectId, updates);
+
+        // Commit sibling transforms to the store
+        for (const id of allSelectedIds) {
+          if (id === objectId) continue;
+          const mesh = meshMapRef.current[id];
+          if (mesh) {
+            const sibScale = mesh.scale.toArray() as [number, number, number];
+            const sibUpdates: Partial<SceneObject> = {
+              position: mesh.position.toArray() as [number, number, number],
+              rotation: [mesh.rotation.x, mesh.rotation.y, mesh.rotation.z],
+              scale: sibScale,
+            };
+            const sibObj = useSceneStore.getState().objects.find(o => o.id === id);
+            if (sibObj && sibObj.type === 'building') {
+              sibUpdates.dimensions = { width: sibScale[0], height: sibScale[1], depth: sibScale[2] };
+            } else if (sibObj && (sibObj.type === 'terrain' || sibObj.type === 'osm-building')) {
+              sibUpdates.dimensions = {
+                width: sibObj.dimensions.width * sibScale[0],
+                height: sibObj.dimensions.height * sibScale[1],
+                depth: sibObj.dimensions.depth * sibScale[2],
+              };
+              if (sibObj.footprint) {
+                sibUpdates.footprint = sibObj.footprint.map(([x, z]) => [x * sibScale[0], z * sibScale[2]]);
+              }
+              sibUpdates.scale = [1, 1, 1];
+              mesh.scale.set(1, 1, 1);
+            }
+            updateObject(id, sibUpdates);
+          }
+        }
+
+        initialPrimary.current = null;
+        initialOthers.current = {};
       }
     };
 
     const onChange = () => {
-      if (isTransforming.current && objectRef) {
-        if (toolMode === 'move') {
-          setTransformDelta(`Move: ΔX: ${objectRef.position.x.toFixed(2)}m, ΔY: ${objectRef.position.y.toFixed(2)}m, ΔZ: ${objectRef.position.z.toFixed(2)}m`);
-        } else if (toolMode === 'scale') {
-          setTransformDelta(`Scale: ${objectRef.scale.x.toFixed(2)}x, ${objectRef.scale.y.toFixed(2)}y, ${objectRef.scale.z.toFixed(2)}z`);
-        } else if (toolMode === 'rotate') {
-          setTransformDelta(`Rotate: ${(objectRef.rotation.x * 180 / Math.PI).toFixed(0)}°, ${(objectRef.rotation.y * 180 / Math.PI).toFixed(0)}°, ${(objectRef.rotation.z * 180 / Math.PI).toFixed(0)}°`);
+      if (!isTransforming.current || !objectRef || !initialPrimary.current) return;
+      
+      const mode = useSceneStore.getState().toolMode;
+
+      // Compute delta from initial primary and apply to siblings
+      if (mode === 'move') {
+        const deltaPos = objectRef.position.clone().sub(initialPrimary.current.pos);
+        for (const [id, init] of Object.entries(initialOthers.current)) {
+          const mesh = meshMapRef.current[id];
+          if (mesh) {
+            mesh.position.copy(init.pos.clone().add(deltaPos));
+          }
         }
+        setTransformDelta(`Move: X: ${objectRef.position.x.toFixed(2)}m, Y: ${objectRef.position.y.toFixed(2)}m, Z: ${objectRef.position.z.toFixed(2)}m`);
+      } else if (mode === 'rotate') {
+        const deltaY = objectRef.rotation.y - initialPrimary.current.rot.y;
+        // Rotate siblings around the primary's position
+        for (const [id, init] of Object.entries(initialOthers.current)) {
+          const mesh = meshMapRef.current[id];
+          if (mesh) {
+            // Rotate the position vector around the primary object's position
+            const offset = init.pos.clone().sub(initialPrimary.current!.pos);
+            const rotated = offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), deltaY);
+            mesh.position.copy(initialPrimary.current!.pos.clone().add(objectRef.position.clone().sub(initialPrimary.current!.pos)).add(rotated));
+            mesh.rotation.set(init.rot.x, init.rot.y + deltaY, init.rot.z);
+          }
+        }
+        setTransformDelta(`Rotate: ${(objectRef.rotation.x * 180 / Math.PI).toFixed(0)}°, ${(objectRef.rotation.y * 180 / Math.PI).toFixed(0)}°, ${(objectRef.rotation.z * 180 / Math.PI).toFixed(0)}°`);
+      } else if (mode === 'scale') {
+        const deltaScl = new THREE.Vector3(
+          objectRef.scale.x / initialPrimary.current.scl.x,
+          objectRef.scale.y / initialPrimary.current.scl.y,
+          objectRef.scale.z / initialPrimary.current.scl.z,
+        );
+        for (const [id, init] of Object.entries(initialOthers.current)) {
+          const mesh = meshMapRef.current[id];
+          if (mesh) {
+            mesh.scale.set(init.scl.x * deltaScl.x, init.scl.y * deltaScl.y, init.scl.z * deltaScl.z);
+          }
+        }
+        setTransformDelta(`Scale: ${objectRef.scale.x.toFixed(2)}x, ${objectRef.scale.y.toFixed(2)}y, ${objectRef.scale.z.toFixed(2)}z`);
       }
     };
 
@@ -55,7 +180,7 @@ const ObjectTransformControls = ({
       controls.removeEventListener('dragging-changed', onDraggingChanged);
       controls.removeEventListener('change', onChange);
     };
-  }, [objectId, objectRef, toolMode, updateObject, setTransformDelta]);
+  }, [objectId, objectRef, toolMode, updateObject, setTransformDelta, allSelectedIds, meshMapRef]);
 
   if (!objectRef || !['move', 'rotate', 'scale'].includes(toolMode)) return null;
 
@@ -64,6 +189,9 @@ const ObjectTransformControls = ({
       ref={transformRef}
       object={objectRef}
       mode={toolMode === 'move' ? 'translate' : toolMode as any}
+      translationSnap={snapSettings.enabled ? snapSettings.translate : null}
+      rotationSnap={snapSettings.enabled ? snapSettings.rotate * Math.PI / 180 : null}
+      scaleSnap={snapSettings.enabled ? snapSettings.scale : null}
     />
   );
 };
@@ -109,6 +237,7 @@ interface OSMBuildingMeshProps {
 
 function OSMBuildingMesh({ object, isSelected, objRef }: OSMBuildingMeshProps & { objRef?: (node: THREE.Object3D | null) => void }) {
   const selectObject = useSceneStore((s) => s.selectObject);
+  const toggleSelection = useSceneStore((s) => s.toggleSelection);
   const openContextMenu = useSceneStore((s) => s.openContextMenu);
 
   const geometry = useMemo(() => {
@@ -117,9 +246,10 @@ function OSMBuildingMesh({ object, isSelected, objRef }: OSMBuildingMeshProps & 
     const shape = new THREE.Shape();
     const fp = object.footprint;
 
-    shape.moveTo(fp[0][0], fp[0][1]);
+    // Negate Z (which is the 2nd index in localCoords) to map correctly to ThreeJS Y when rotating
+    shape.moveTo(fp[0][0], -fp[0][1]);
     for (let i = 1; i < fp.length; i++) {
-      shape.lineTo(fp[i][0], fp[i][1]);
+      shape.lineTo(fp[i][0], -fp[i][1]);
     }
     shape.closePath();
 
@@ -138,7 +268,11 @@ function OSMBuildingMesh({ object, isSelected, objRef }: OSMBuildingMeshProps & 
 
   const handleClick = (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation();
-    selectObject(object.id);
+    if (e.shiftKey) {
+      toggleSelection(object.id);
+    } else {
+      selectObject(object.id);
+    }
   };
 
   const handleContextMenu = (e: ThreeEvent<MouseEvent>) => {
@@ -162,13 +296,14 @@ function OSMBuildingMesh({ object, isSelected, objRef }: OSMBuildingMeshProps & 
       receiveShadow
     >
       <meshStandardMaterial
-        color={isSelected ? '#6a8abf' : object.material.color}
+        color={object.material.color}
         roughness={0.85}
         metalness={0.1}
         emissive={isSelected ? '#1a3a6a' : '#000000'}
         emissiveIntensity={isSelected ? 0.3 : 0}
         transparent={object.material.opacity !== undefined && object.material.opacity < 1}
         opacity={object.material.opacity ?? 1}
+        side={THREE.DoubleSide}
       />
       {isSelected && (
         <lineSegments>
@@ -187,11 +322,16 @@ interface PlaceholderMeshProps {
 
 function PlaceholderMesh({ object, isSelected, objRef }: PlaceholderMeshProps & { objRef?: (node: THREE.Object3D | null) => void }) {
   const selectObject = useSceneStore((s) => s.selectObject);
+  const toggleSelection = useSceneStore((s) => s.toggleSelection);
   const openContextMenu = useSceneStore((s) => s.openContextMenu);
 
   const handleClick = (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation();
-    selectObject(object.id);
+    if (e.shiftKey) {
+      toggleSelection(object.id);
+    } else {
+      selectObject(object.id);
+    }
   };
 
   const handleContextMenu = (e: ThreeEvent<MouseEvent>) => {
@@ -206,11 +346,8 @@ function PlaceholderMesh({ object, isSelected, objRef }: PlaceholderMeshProps & 
     <mesh
       ref={objRef}
       position={object.position}
-      scale={[
-        object.dimensions.width,
-        object.dimensions.height,
-        object.dimensions.depth,
-      ]}
+      rotation={object.rotation}
+      scale={object.scale}
       onClick={handleClick}
       onContextMenu={handleContextMenu}
       castShadow
@@ -218,7 +355,7 @@ function PlaceholderMesh({ object, isSelected, objRef }: PlaceholderMeshProps & 
     >
       <boxGeometry args={[1, 1, 1]} />
       <meshStandardMaterial
-        color={isSelected ? '#7a9bdf' : object.material.color}
+        color={object.material.color}
         roughness={0.6}
         metalness={0.3}
         emissive={isSelected ? '#2a4a8a' : '#1a2a5a'}
@@ -243,11 +380,16 @@ interface TerrainMeshProps {
 
 function TerrainMesh({ object, isSelected, objRef }: TerrainMeshProps & { objRef?: (node: THREE.Object3D | null) => void }) {
   const selectObject = useSceneStore((s) => s.selectObject);
+  const toggleSelection = useSceneStore((s) => s.toggleSelection);
   const openContextMenu = useSceneStore((s) => s.openContextMenu);
 
   const handleClick = (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation();
-    selectObject(object.id);
+    if (e.shiftKey) {
+      toggleSelection(object.id);
+    } else {
+      selectObject(object.id);
+    }
   };
 
   const handleContextMenu = (e: ThreeEvent<MouseEvent>) => {
@@ -271,7 +413,7 @@ function TerrainMesh({ object, isSelected, objRef }: TerrainMeshProps & { objRef
   }, [object.footprint, object.dimensions.width, object.dimensions.depth]);
 
   return (
-    <group ref={objRef} position={object.position}>
+    <group ref={objRef} position={object.position} rotation={object.rotation} scale={object.scale}>
       {/* Main terrain surface */}
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
@@ -282,11 +424,11 @@ function TerrainMesh({ object, isSelected, objRef }: TerrainMeshProps & { objRef
         geometry={geometry}
       >
         <meshStandardMaterial
-          color={isSelected ? '#3a5a3a' : object.material.color}
+          color={object.material.color}
           roughness={0.95}
           metalness={0}
-          emissive={isSelected ? '#1a3a1a' : '#0a1a0a'}
-          emissiveIntensity={0.15}
+          emissive={isSelected ? '#2a4a2a' : '#0a1a0a'}
+          emissiveIntensity={isSelected ? 0.3 : 0.15}
           transparent={object.material.opacity !== undefined && object.material.opacity < 1}
           opacity={object.material.opacity ?? 1}
         />
@@ -322,17 +464,34 @@ function TerrainMesh({ object, isSelected, objRef }: TerrainMeshProps & { objRef
 
 export default function SceneObjects() {
   const objects = useSceneStore((s) => s.objects);
-  const selectedObjectId = useSceneStore((s) => s.selectedObjectId);
+  const selectedObjectIds = useSceneStore((s) => s.selectedObjectIds);
   const selectObject = useSceneStore((s) => s.selectObject);
   const closeContextMenu = useSceneStore((s) => s.closeContextMenu);
-  const [selectedMesh, setSelectedMesh] = useState<THREE.Object3D | null>(null);
+  const meshMapRef = useRef<Record<string, THREE.Object3D>>({});
+  const [primaryMesh, setPrimaryMesh] = useState<THREE.Object3D | null>(null);
 
-  // Clear selected mesh if selection is cleared
+  // When selection changes, update the primary mesh for TransformControls
   useEffect(() => {
-    if (!selectedObjectId) {
-      setSelectedMesh(null);
+    if (selectedObjectIds.length > 0) {
+      const mesh = meshMapRef.current[selectedObjectIds[0]];
+      setPrimaryMesh(mesh || null);
+    } else {
+      setPrimaryMesh(null);
+      // Clean up stale refs
+      meshMapRef.current = {};
     }
-  }, [selectedObjectId]);
+  }, [selectedObjectIds]);
+
+  // Stable ref callback that stores meshes without triggering re-renders
+  const makeObjRef = (id: string) => (node: THREE.Object3D | null) => {
+    if (node) {
+      meshMapRef.current[id] = node;
+      // If this is the primary selection, update the state so TransformControls gets it
+      if (useSceneStore.getState().selectedObjectIds[0] === id) {
+        setPrimaryMesh(node);
+      }
+    }
+  };
 
   return (
     <group
@@ -343,8 +502,8 @@ export default function SceneObjects() {
     >
       {objects.map((obj) => {
         if (!obj.visible) return null;
-        const isSelected = obj.id === selectedObjectId;
-        const objRef = isSelected ? setSelectedMesh : undefined;
+        const isSelected = selectedObjectIds.includes(obj.id);
+        const objRef = makeObjRef(obj.id);
 
         switch (obj.type) {
           case 'terrain':
@@ -396,10 +555,12 @@ export default function SceneObjects() {
         }
       })}
 
-      {selectedObjectId && selectedMesh && (
+      {selectedObjectIds.length > 0 && primaryMesh && (
         <ObjectTransformControls 
-          objectId={selectedObjectId} 
-          objectRef={selectedMesh} 
+          objectId={selectedObjectIds[0]} 
+          objectRef={primaryMesh}
+          meshMapRef={meshMapRef}
+          allSelectedIds={selectedObjectIds}
         />
       )}
     </group>

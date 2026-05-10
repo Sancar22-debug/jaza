@@ -7,12 +7,13 @@ import { useSceneStore } from '../../store/useSceneStore';
  */
 export default function KeyboardShortcuts() {
   const deleteSelected = useSceneStore((s) => s.deleteSelected);
-  const copyObject = useSceneStore((s) => s.copyObject);
-  const pasteObject = useSceneStore((s) => s.pasteObject);
-  const duplicateObject = useSceneStore((s) => s.duplicateObject);
+  const copySelected = useSceneStore((s) => s.copySelected);
+  const pasteObjects = useSceneStore((s) => s.pasteObjects);
+  const duplicateSelected = useSceneStore((s) => s.duplicateSelected);
   const setToolMode = useSceneStore((s) => s.setToolMode);
   const undo = useSceneStore((s) => s.undo);
   const redo = useSceneStore((s) => s.redo);
+  const selectAll = useSceneStore((s) => s.selectAll);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -27,7 +28,15 @@ export default function KeyboardShortcuts() {
       }
 
       const ctrl = e.ctrlKey || e.metaKey;
-      const selectedId = useSceneStore.getState().selectedObjectId;
+      const state = useSceneStore.getState();
+      const selectedIds = state.selectedObjectIds;
+
+      // Ctrl+A — Select All
+      if (ctrl && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        selectAll();
+        return;
+      }
 
       // Delete / Backspace
       if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -37,23 +46,23 @@ export default function KeyboardShortcuts() {
       }
 
       // Ctrl+C — Copy
-      if (ctrl && e.key === 'c') {
+      if (ctrl && e.key.toLowerCase() === 'c') {
         e.preventDefault();
-        if (selectedId) copyObject(selectedId);
+        if (selectedIds.length > 0) copySelected();
         return;
       }
 
       // Ctrl+V — Paste
-      if (ctrl && e.key === 'v') {
+      if (ctrl && e.key.toLowerCase() === 'v') {
         e.preventDefault();
-        pasteObject();
+        pasteObjects();
         return;
       }
 
       // Ctrl+D — Duplicate
-      if (ctrl && e.key === 'd') {
+      if (ctrl && e.key.toLowerCase() === 'd') {
         e.preventDefault();
-        if (selectedId) duplicateObject(selectedId);
+        if (selectedIds.length > 0) duplicateSelected();
         return;
       }
 
@@ -72,6 +81,22 @@ export default function KeyboardShortcuts() {
         return;
       }
 
+      // Q / E — Instant 90° Rotation (Y-axis)
+      if (e.key.toLowerCase() === 'q' || e.key.toLowerCase() === 'e') {
+        if (selectedIds.length > 0 && !ctrl && !e.shiftKey) {
+          e.preventDefault();
+          const objs = state.objects.filter((o) => selectedIds.includes(o.id));
+          if (objs.length > 0) {
+            const rotDelta = e.key.toLowerCase() === 'q' ? -Math.PI / 2 : Math.PI / 2;
+            state.updateObjects(
+              objs.map(o => o.id),
+              { rotation: [objs[0].rotation[0], objs[0].rotation[1] + rotDelta, objs[0].rotation[2]] }
+            );
+          }
+        }
+        return;
+      }
+
       // Tool shortcuts
       switch (e.key.toLowerCase()) {
         case 'v': setToolMode('select'); break;
@@ -85,7 +110,7 @@ export default function KeyboardShortcuts() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [deleteSelected, copyObject, pasteObject, duplicateObject, setToolMode]);
+  }, [deleteSelected, copySelected, pasteObjects, duplicateSelected, setToolMode, selectAll]);
 
   return null; // This is a headless component
 }

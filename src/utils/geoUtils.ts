@@ -24,9 +24,12 @@ export function latLngToLocalXZ(
 ): [number, number] {
   const dLat = toRadians(lat - centerLat);
   const dLng = toRadians(lng - centerLng);
-  const avgLat = toRadians((lat + centerLat) / 2);
+  
+  // Use a CONSTANT latitude scale factor for the whole local projection 
+  // to prevent skewing rectangular shapes into trapezoids.
+  const refLat = toRadians(centerLat);
 
-  const x = dLng * EARTH_RADIUS * Math.cos(avgLat);
+  const x = dLng * EARTH_RADIUS * Math.cos(refLat);
   const z = -dLat * EARTH_RADIUS; // Negative because Three.js Z goes "into" the screen
 
   return [x, z];
@@ -73,6 +76,21 @@ export function polygonCentroid(points: [number, number][]): [number, number] {
     z += pz;
   }
   return [x / n, z / n];
+}
+
+/**
+ * Calculate the area of a polygon using the Shoelace formula
+ * Expects points in local meter coordinates [x, z]
+ */
+export function calculatePolygonArea(points: [number, number][]): number {
+  if (!points || points.length < 3) return 0;
+  let area = 0;
+  for (let i = 0; i < points.length; i++) {
+    const j = (i + 1) % points.length;
+    area += points[i][0] * points[j][1];
+    area -= points[j][0] * points[i][1];
+  }
+  return Math.abs(area / 2);
 }
 
 /**

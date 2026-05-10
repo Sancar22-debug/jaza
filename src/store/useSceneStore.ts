@@ -7,14 +7,14 @@ function generateId(): string {
 
 interface SceneState {
   objects: SceneObject[];
-  selectedObjectId: string | null;
+  selectedObjectIds: string[];
   toolMode: ToolMode;
   mapCenter: MapCoordinates | null;
   isLoadingMap: boolean;
-  clipboard: SceneObject | null;
+  clipboard: SceneObject[] | null;
 
   // Context menu
-  contextMenu: { x: number; y: number; objectId: string } | null;
+  contextMenu: { x: number; y: number; objectIds: string[] } | null;
 
   // History tracking
   past: SceneObject[][];
@@ -24,17 +24,21 @@ interface SceneState {
   addObject: (object: SceneObject) => void;
   removeObject: (id: string) => void;
   updateObject: (id: string, updates: Partial<SceneObject>) => void;
+  updateObjects: (ids: string[], updates: Partial<SceneObject>) => void;
   selectObject: (id: string | null) => void;
+  selectObjects: (ids: string[]) => void;
+  toggleSelection: (id: string) => void;
+  selectAll: () => void;
   setToolMode: (mode: ToolMode) => void;
   setMapCenter: (coords: MapCoordinates | null) => void;
   setLoadingMap: (loading: boolean) => void;
-  getSelectedObject: () => SceneObject | undefined;
+  getSelectedObjects: () => SceneObject[];
   clearScene: () => void;
 
   // Clipboard actions
-  copyObject: (id: string) => void;
-  pasteObject: () => void;
-  duplicateObject: (id: string) => void;
+  copySelected: () => void;
+  pasteObjects: () => void;
+  duplicateSelected: () => void;
   deleteSelected: () => void;
 
   // Context menu
@@ -53,7 +57,7 @@ const saveHistory = (state: SceneState) => ({
 
 export const useSceneStore = create<SceneState>((set, get) => ({
   objects: [],
-  selectedObjectId: null,
+  selectedObjectIds: [],
   toolMode: 'select',
   mapCenter: null,
   isLoadingMap: false,
@@ -74,7 +78,7 @@ export const useSceneStore = create<SceneState>((set, get) => ({
       if (obj?.locked) return state; // Cannot delete locked objects
       return {
         objects: state.objects.filter((o) => o.id !== id),
-        selectedObjectId: state.selectedObjectId === id ? null : state.selectedObjectId,
+        selectedObjectIds: state.selectedObjectIds.filter((selId) => selId !== id),
         ...saveHistory(state)
       };
     }),
@@ -87,7 +91,27 @@ export const useSceneStore = create<SceneState>((set, get) => ({
       ...saveHistory(state)
     })),
 
-  selectObject: (id) => set({ selectedObjectId: id }),
+  updateObjects: (ids, updates) =>
+    set((state) => ({
+      objects: state.objects.map((o) =>
+        ids.includes(o.id) ? { ...o, ...updates } : o
+      ),
+      ...saveHistory(state)
+    })),
+
+  selectObject: (id) => set({ selectedObjectIds: id ? [id] : [] }),
+  
+  selectObjects: (ids) => set({ selectedObjectIds: ids }),
+  
+  toggleSelection: (id) => set((state) => ({
+    selectedObjectIds: state.selectedObjectIds.includes(id) 
+      ? state.selectedObjectIds.filter((selId) => selId !== id)
+      : [...state.selectedObjectIds, id]
+  })),
+  
+  selectAll: () => set((state) => ({
+    selectedObjectIds: state.objects.map(o => o.id)
+  })),
 
   setToolMode: (mode) => set({ toolMode: mode }),
 
@@ -95,54 +119,30 @@ export const useSceneStore = create<SceneState>((set, get) => ({
 
   setLoadingMap: (loading) => set({ isLoadingMap: loading }),
 
-  getSelectedObject: () => {
+  getSelectedObjects: () => {
     const state = get();
-    return state.objects.find((o) => o.id === state.selectedObjectId);
+    return state.objects.filter((o) => state.selectedObjectIds.includes(o.id));
   },
 
   clearScene: () => set((state) => ({ 
     objects: [], 
-    selectedObjectId: null,
+    selectedObjectIds: [],
     ...saveHistory(state)
   })),
 
-  copyObject: (id) => {
+  copySelected: () => {
     const state = get();
-    const obj = state.objects.find((o) => o.id === id);
-    if (obj) {
-      set({ clipboard: { ...obj } });
+    const objs = state.objects.filter((o) => state.selectedObjectIds.includes(o.id));
+    if (objs.length > 0) {
+      set({ clipboard: objs.map(o => ({ ...o })) });
     }
   },
 
-  pasteObject: () => {
+  pasteObjects: () => {
     const state = get();
-    if (!state.clipboard) return;
+    if (!state.clipboard || state.clipboard.length === 0) return;
 
-    const newObj: SceneObject = {
-      ...state.clipboard,
-      id: generateId(),
-      name: state.clipboard.name + ' (copy)',
-      position: [
-        state.clipboard.position[0] + 5,
-        state.clipboard.position[1],
-        state.clipboard.position[2] + 5,
-      ],
-      locked: false,
-    };
-
-    set((s) => ({
-      objects: [...s.objects, newObj],
-      selectedObjectId: newObj.id,
-      ...saveHistory(s)
-    }));
-  },
-
-  duplicateObject: (id) => {
-    const state = get();
-    const obj = state.objects.find((o) => o.id === id);
-    if (!obj) return;
-
-    const newObj: SceneObject = {
+    const newObjs = state.clipboard.map(obj => ({
       ...obj,
       id: generateId(),
       name: obj.name + ' (copy)',
@@ -150,32 +150,67 @@ export const useSceneStore = create<SceneState>((set, get) => ({
         obj.position[0] + 5,
         obj.position[1],
         obj.position[2] + 5,
-      ],
+      ] as [number, number, number],
       locked: false,
       footprint: obj.footprint ? [...obj.footprint.map(p => [...p] as [number, number])] : undefined,
-    };
+    }));
 
     set((s) => ({
-      objects: [...s.objects, newObj],
-      selectedObjectId: newObj.id,
+      objects: [...s.objects, ...newObjs],
+      selectedObjectIds: newObjs.map(o => o.id),
+      ...saveHistory(s)
+    }));
+  },
+
+  duplicateSelected: () => {
+    const state = get();
+    const objs = state.objects.filter((o) => state.selectedObjectIds.includes(o.id));
+    if (objs.length === 0) return;
+
+    const newObjs = objs.map(obj => ({
+      ...obj,
+      id: generateId(),
+      name: obj.name + ' (copy)',
+      position: [
+        obj.position[0] + 5,
+        obj.position[1],
+        obj.position[2] + 5,
+      ] as [number, number, number],
+      locked: false,
+      footprint: obj.footprint ? [...obj.footprint.map(p => [...p] as [number, number])] : undefined,
+    }));
+
+    set((s) => ({
+      objects: [...s.objects, ...newObjs],
+      selectedObjectIds: newObjs.map(o => o.id),
       ...saveHistory(s)
     }));
   },
 
   deleteSelected: () => {
     const state = get();
-    if (!state.selectedObjectId) return;
-    const obj = state.objects.find((o) => o.id === state.selectedObjectId);
-    if (obj?.locked) return;
+    if (state.selectedObjectIds.length === 0) return;
+    
     set((s) => ({
-      objects: s.objects.filter((o) => o.id !== s.selectedObjectId),
-      selectedObjectId: null,
+      objects: s.objects.filter((o) => !s.selectedObjectIds.includes(o.id) || o.locked),
+      selectedObjectIds: s.selectedObjectIds.filter((id) => {
+        const obj = s.objects.find(o => o.id === id);
+        return obj?.locked;
+      }),
       ...saveHistory(s)
     }));
   },
 
   openContextMenu: (x, y, objectId) =>
-    set({ contextMenu: { x, y, objectId }, selectedObjectId: objectId }),
+    set((state) => {
+      // If right clicked object is already selected, don't change selection (allows multi-select context actions)
+      // Otherwise, select ONLY the right-clicked object
+      const isSelected = state.selectedObjectIds.includes(objectId);
+      return { 
+        contextMenu: { x, y, objectIds: isSelected ? state.selectedObjectIds : [objectId] }, 
+        selectedObjectIds: isSelected ? state.selectedObjectIds : [objectId] 
+      };
+    }),
 
   closeContextMenu: () => set({ contextMenu: null }),
 

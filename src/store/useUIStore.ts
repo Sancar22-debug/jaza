@@ -7,6 +7,7 @@ interface UIState {
   showGrid: boolean;
   environmentPreset: 'exterior' | 'interior';
   transformDelta: string | null;
+  snapSettings: { translate: number; rotate: number; scale: number; enabled: boolean };
 
   // Actions
   setInspectorMode: (mode: 'casual' | 'pro') => void;
@@ -14,6 +15,7 @@ interface UIState {
   toggleGrid: () => void;
   setEnvironmentPreset: (preset: 'exterior' | 'interior') => void;
   setTransformDelta: (delta: string | null) => void;
+  setSnapSettings: (settings: Partial<{ translate: number; rotate: number; scale: number; enabled: boolean }>) => void;
 }
 
 export const useUIStore = create<UIState>((set) => ({
@@ -25,6 +27,7 @@ export const useUIStore = create<UIState>((set) => ({
   showGrid: true,
   environmentPreset: 'exterior',
   transformDelta: null,
+  snapSettings: { translate: 1, rotate: 15, scale: 0.25, enabled: true },
 
   setInspectorMode: (mode) => set({ inspectorMode: mode }),
 
@@ -38,4 +41,6 @@ export const useUIStore = create<UIState>((set) => ({
   setEnvironmentPreset: (preset) => set({ environmentPreset: preset }),
 
   setTransformDelta: (delta) => set({ transformDelta: delta }),
+
+  setSnapSettings: (settings) => set((state) => ({ snapSettings: { ...state.snapSettings, ...settings } })),
 }));
