@@ -1,0 +1,210 @@
+import { useCallback, useEffect, useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { useSceneStore } from '../../store/useSceneStore';
+import { useUIStore } from '../../store/useUIStore';
+
+function NumberInput({ label, value, onChange, unit = 'm' }: {
+  label: string; value: number; onChange: (v: number) => void; unit?: string;
+}) {
+  const [lv, setLv] = useState(value.toFixed(2));
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => { if (!focused) setLv(value.toFixed(2)); }, [value, focused]);
+
+  return (
+    <div className={`bg-black/20 border rounded p-[8px] flex flex-col transition-all duration-200 ${focused ? 'border-primary/40' : 'border-white/5'}`}>
+      <span className="text-on-surface-variant font-geist text-[10px] font-semibold tracking-widest mb-[4px]">{label}</span>
+      <div className="flex items-end justify-between">
+        <input type="text" className="value-input" value={lv}
+          onChange={(e) => setLv(e.target.value)}
+          onFocus={() => setFocused(true)}
+          onBlur={() => { setFocused(false); const p = parseFloat(lv); if (!isNaN(p)) onChange(p); else setLv(value.toFixed(2)); }}
+          onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+        />
+        <span className="text-on-surface-variant/50 font-geist text-[10px] font-semibold tracking-widest ml-[4px]">{unit}</span>
+      </div>
+    </div>
+  );
+}
+
+function DimensionRow({ label, value, onChange, unit = 'm' }: {
+  label: string; value: number; onChange: (v: number) => void; unit?: string;
+}) {
+  const [lv, setLv] = useState(value.toFixed(2));
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => { if (!focused) setLv(value.toFixed(2)); }, [value, focused]);
+
+  return (
+    <div className={`flex items-center justify-between bg-black/20 border rounded px-[8px] py-[6px] transition-all duration-200 ${focused ? 'border-primary/40' : 'border-white/5'}`}>
+      <span className="text-on-surface-variant font-geist text-[10px] font-semibold tracking-widest w-[40px]">{label}</span>
+      <input type="text" className="value-input flex-1 text-right" value={lv}
+        onChange={(e) => setLv(e.target.value)}
+        onFocus={() => setFocused(true)}
+        onBlur={() => { setFocused(false); const p = parseFloat(lv); if (!isNaN(p) && p > 0) onChange(p); else setLv(value.toFixed(2)); }}
+        onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+      />
+      <span className="text-on-surface-variant/50 font-geist text-[10px] font-semibold tracking-widest ml-[8px] w-[20px] text-right">{unit}</span>
+    </div>
+  );
+}
+
+function SectionHeader({ title, isOpen, onToggle }: { title: string; isOpen: boolean; onToggle: () => void }) {
+  return (
+    <button onClick={onToggle} className="flex items-center justify-between w-full text-on-surface-variant font-geist text-[10px] font-semibold tracking-[0.15em] uppercase hover:text-on-surface transition-colors">
+      <span>{title}</span>
+      <span className={`icon text-[16px] transition-transform duration-300 ${isOpen ? '' : '-rotate-90'}`}>expand_more</span>
+    </button>
+  );
+}
+
+export default function InspectorPanel() {
+  const inspectorMode = useUIStore((s) => s.inspectorMode);
+  const setInspectorMode = useUIStore((s) => s.setInspectorMode);
+  const selectedObjectId = useSceneStore((s) => s.selectedObjectId);
+  const objects = useSceneStore((s) => s.objects);
+  const updateObject = useSceneStore((s) => s.updateObject);
+
+  const [transformOpen, setTransformOpen] = useState(true);
+  const [dimensionsOpen, setDimensionsOpen] = useState(true);
+  const [materialOpen, setMaterialOpen] = useState(true);
+
+  const sel = objects.find((o) => o.id === selectedObjectId);
+
+  const handlePos = useCallback((axis: 0|1|2, v: number) => {
+    if (!selectedObjectId || !sel) return;
+    const p: [number,number,number] = [...sel.position]; p[axis] = v;
+    updateObject(selectedObjectId, { position: p });
+  }, [selectedObjectId, sel, updateObject]);
+
+  const handleDim = useCallback((dim: 'width'|'height'|'depth', v: number) => {
+    if (!selectedObjectId || !sel) return;
+    const nd = { ...sel.dimensions, [dim]: v };
+    if (sel.type === 'osm-building') {
+      updateObject(selectedObjectId, { dimensions: nd });
+    } else {
+      updateObject(selectedObjectId, { dimensions: nd, scale: [nd.width, nd.height, nd.depth] });
+    }
+  }, [selectedObjectId, sel, updateObject]);
+
+  const handleScale = useCallback((axis: 0|1|2, v: number) => {
+    if (!selectedObjectId || !sel) return;
+    const s: [number,number,number] = [...sel.scale]; s[axis] = v;
+    updateObject(selectedObjectId, { scale: s });
+  }, [selectedObjectId, sel, updateObject]);
+
+  const handleColor = useCallback((color: string) => {
+    if (!selectedObjectId || !sel) return;
+    updateObject(selectedObjectId, { material: { ...sel.material, color } });
+  }, [selectedObjectId, sel, updateObject]);
+
+  const handleOpacity = useCallback((opacity: number) => {
+    if (!selectedObjectId || !sel) return;
+    updateObject(selectedObjectId, { material: { ...sel.material, opacity } });
+  }, [selectedObjectId, sel, updateObject]);
+
+  return (
+    <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1], delay: 0.3 }} className="pointer-events-auto absolute right-[16px] top-[72px] bottom-[80px] w-[280px]">
+      <div className="glass rounded-xl h-full flex flex-col overflow-hidden">
+        <div className="p-[16px] border-b border-white/5 flex items-center justify-between shrink-0">
+          <h2 className="font-geist text-[16px] font-semibold text-on-surface">Inspector</h2>
+          <div className="flex bg-black/20 rounded-lg p-[4px]">
+            {(['casual','pro'] as const).map(m => (
+              <button key={m} onClick={() => setInspectorMode(m)} className={`px-[8px] py-[4px] rounded font-geist text-[12px] font-medium tracking-wide transition-all duration-200 ${inspectorMode === m ? 'bg-surface-variant text-on-surface shadow-sm' : 'text-on-surface-variant hover:text-on-surface'}`}>
+                {m.charAt(0).toUpperCase() + m.slice(1)}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="p-[16px] overflow-y-auto flex-1 flex flex-col gap-[24px]">
+          <AnimatePresence mode="wait">
+            {sel ? (
+              <motion.div key={sel.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} className="flex flex-col gap-[24px]">
+                <div className="flex items-center gap-[8px]">
+                  <span className="icon text-primary text-[18px]">{sel.type === 'terrain' ? 'landscape' : sel.type === 'osm-building' ? 'apartment' : sel.type === 'ai-mesh' ? 'auto_awesome' : 'cube'}</span>
+                  <span className="font-geist text-[13px] text-on-surface truncate flex-1">{sel.name}</span>
+                </div>
+                <div className="space-y-[16px]">
+                  <SectionHeader title="Transform & Scale" isOpen={transformOpen} onToggle={() => setTransformOpen(!transformOpen)} />
+                  {transformOpen && (
+                    <div className="space-y-[12px]">
+                      <div className="grid grid-cols-3 gap-[8px]">
+                        <NumberInput label="POS X" value={sel.position[0]} onChange={(v) => handlePos(0, v)} />
+                        <NumberInput label="POS Y" value={sel.position[1]} onChange={(v) => handlePos(1, v)} />
+                        <NumberInput label="POS Z" value={sel.position[2]} onChange={(v) => handlePos(2, v)} />
+                      </div>
+                      <div className="grid grid-cols-3 gap-[8px]">
+                        <NumberInput label="SCL X" value={sel.scale[0]} unit="x" onChange={(v) => handleScale(0, v)} />
+                        <NumberInput label="SCL Y" value={sel.scale[1]} unit="x" onChange={(v) => handleScale(1, v)} />
+                        <NumberInput label="SCL Z" value={sel.scale[2]} unit="x" onChange={(v) => handleScale(2, v)} />
+                      </div>
+                    </div>
+                  )}
+                </div>
+                <div className="w-full h-px bg-white/5" />
+                {inspectorMode === 'pro' && <>
+                  <div className="space-y-[16px]">
+                    <SectionHeader title="Dimensions" isOpen={dimensionsOpen} onToggle={() => setDimensionsOpen(!dimensionsOpen)} />
+                    {dimensionsOpen && <div className="space-y-[8px]">
+                      <DimensionRow label="W" value={sel.dimensions.width} onChange={(v) => handleDim('width', v)} />
+                      <DimensionRow label="H" value={sel.dimensions.height} onChange={(v) => handleDim('height', v)} />
+                      <DimensionRow label="D" value={sel.dimensions.depth} onChange={(v) => handleDim('depth', v)} />
+                    </div>}
+                  </div>
+                  <div className="w-full h-px bg-white/5" />
+                </>}
+                <div className="space-y-[16px]">
+                  <SectionHeader title="Material" isOpen={materialOpen} onToggle={() => setMaterialOpen(!materialOpen)} />
+                  {materialOpen && (
+                    <div className="space-y-[12px]">
+                      {/* Color Picker */}
+                      <div className="flex items-center justify-between bg-black/20 border border-white/5 rounded px-[12px] py-[8px]">
+                        <span className="font-geist text-[12px] text-on-surface-variant font-medium">Color</span>
+                        <div className="flex items-center gap-[8px]">
+                          <span className="font-mono text-[10px] text-on-surface-variant/50 uppercase">{sel.material.color}</span>
+                          <input
+                            type="color"
+                            value={sel.material.color}
+                            onChange={(e) => handleColor(e.target.value)}
+                            className="w-[24px] h-[24px] rounded cursor-pointer bg-transparent border-0 p-0"
+                          />
+                        </div>
+                      </div>
+                      
+                      {/* Opacity Slider */}
+                      <div className="bg-black/20 border border-white/5 rounded px-[12px] py-[8px]">
+                        <div className="flex items-center justify-between mb-[8px]">
+                          <span className="font-geist text-[12px] text-on-surface-variant font-medium">Opacity</span>
+                          <span className="font-mono text-[10px] text-on-surface-variant/50">
+                            {((sel.material.opacity ?? 1) * 100).toFixed(0)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min="0" max="1" step="0.05"
+                          value={sel.material.opacity ?? 1}
+                          onChange={(e) => handleOpacity(parseFloat(e.target.value))}
+                          className="w-full accent-primary h-[4px] rounded-lg appearance-none bg-white/10"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </motion.div>
+            ) : (
+              <motion.div key="empty" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex flex-col items-center justify-center flex-1 text-center py-[48px]">
+                <span className="icon text-on-surface-variant/30 text-[48px] mb-[16px]">select_all</span>
+                <p className="text-on-surface-variant/50 font-geist text-[14px]">No object selected</p>
+                <p className="text-on-surface-variant/30 font-geist text-[12px] mt-[8px]">Click on a 3D object to inspect</p>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+        <div className="p-[12px] border-t border-white/5 shrink-0 flex items-center justify-between text-on-surface-variant/40 font-geist text-[10px] tracking-widest uppercase">
+          <span>Objects</span>
+          <span className="text-on-surface-variant/60 font-mono">{objects.length}</span>
+        </div>
+      </div>
+    </motion.div>
+  );
+}
