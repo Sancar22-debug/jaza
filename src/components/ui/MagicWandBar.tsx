@@ -41,26 +41,15 @@ export default function MagicWandBar() {
         material: { name: 'AI Generated', color: '#4b8eff' },
         visible: true,
       });
-      setGeneration({ status: 'complete', progress: 'Model generated!' });
+      setGeneration({ status: 'complete', progress: '✅ Model generated!' });
     } else {
-      addObject({
-        id: generateId(),
-        name: prompt.trim().substring(0, 30),
-        type: 'ai-mesh',
-        position: [0, 5, 0],
-        rotation: [0, 0, 0],
-        scale: [5, 5, 5],
-        dimensions: { width: 5, height: 5, depth: 5 },
-        material: { name: 'AI Placeholder', color: '#4b8eff' },
-        visible: true,
-      });
       setGeneration({
         status: 'complete',
-        progress: result.error || 'Created placeholder. AI space may be busy.',
+        progress: result.error || 'AI generation failed. Make sure local AI server is running.',
       });
     }
 
-    setTimeout(() => setGeneration({ status: 'idle', progress: '' }), 4000);
+    setTimeout(() => setGeneration({ status: 'idle', progress: '' }), 5000);
     setPrompt('');
   }, [prompt, isGenerating, addObject, setGeneration]);
 
@@ -123,7 +112,7 @@ export default function MagicWandBar() {
               id="ai-prompt-input"
               type="text"
               className="bg-transparent border-none focus:ring-0 text-on-surface font-geist text-[15px] flex-1 min-w-0 placeholder-on-surface-variant/50 outline-none relative z-10"
-              placeholder="Quick generate — describe any 3D object..."
+              placeholder="Describe any 3D object to generate with AI..."
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               onKeyDown={handleKeyDown}
