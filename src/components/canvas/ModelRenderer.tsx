@@ -1,37 +1,90 @@
-import { useRef, useEffect } from 'react';
-import { useGLTF } from '@react-three/drei';
+import { useRef, useEffect, useCallback, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import type { ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { useSceneStore } from '../../store/useSceneStore';
 import type { SceneObject } from '../../types/scene';
+import { ProceduralObjectRenderer } from './ProceduralObjectRenderer';
 
 interface ModelRendererProps {
   object: SceneObject;
   isSelected: boolean;
+  objRef?: (node: THREE.Object3D | null) => void;
 }
 
-export default function ModelRenderer({ object, isSelected }: ModelRendererProps) {
-  const groupRef = useRef<THREE.Group>(null);
+export default function ModelRenderer({ object, isSelected, objRef }: ModelRendererProps) {
+  const innerRef = useRef<THREE.Group>(null);
   const selectObject = useSceneStore((s) => s.selectObject);
   const toggleSelection = useSceneStore((s) => s.toggleSelection);
   const scaleProgress = useRef(0);
+  const [sceneObject, setSceneObject] = useState<THREE.Object3D | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Load the GLB/GLTF model
-  const { scene } = useGLTF(object.modelUrl!);
+  const setRefs = useCallback(
+    (node: THREE.Group | null) => {
+      innerRef.current = node;
+      objRef?.(node);
+    },
+    [objRef]
+  );
 
-  // Entrance animation: scale from 0 → 1
   useEffect(() => {
-    scaleProgress.current = 0;
+    if (!object.modelUrl) {
+      setSceneObject(null);
+      setLoadError('Missing model URL');
+      return;
+    }
+
+    let disposed = false;
+    const loader = new GLTFLoader();
+    setSceneObject(null);
+    setLoadError(null);
+
+    loader.load(
+      object.modelUrl,
+      (gltf) => {
+        if (disposed) return;
+        const cloned = gltf.scene.clone(true);
+        cloned.traverse((child) => {
+          if (child instanceof THREE.Mesh) {
+            child.castShadow = true;
+            child.receiveShadow = true;
+          }
+        });
+        setSceneObject(cloned);
+      },
+      undefined,
+      (error) => {
+        if (disposed) return;
+        const message = error instanceof Error ? error.message : 'Unknown GLB load failure';
+        setLoadError(message);
+        // eslint-disable-next-line no-console
+        console.error(`Generated model URL failed to load: ${object.modelUrl}`, error);
+      }
+    );
+
+    return () => {
+      disposed = true;
+    };
   }, [object.modelUrl]);
 
-  useFrame((_, delta) => {
-    if (!groupRef.current) return;
+  useEffect(() => {
+    scaleProgress.current = 0;
+  }, [object.modelUrl, sceneObject, loadError]);
 
+  useFrame((_, delta) => {
+    if (!innerRef.current) return;
     if (scaleProgress.current < 1) {
       scaleProgress.current = Math.min(1, scaleProgress.current + delta * 2);
       const t = easeOutCubic(scaleProgress.current);
-      groupRef.current.scale.setScalar(t);
+      innerRef.current.scale.set(
+        Math.max(object.scale[0] * t, 0.001),
+        Math.max(object.scale[1] * t, 0.001),
+        Math.max(object.scale[2] * t, 0.001)
+      );
+    } else {
+      innerRef.current.scale.set(object.scale[0], object.scale[1], object.scale[2]);
     }
   });
 
@@ -44,34 +97,34 @@ export default function ModelRenderer({ object, isSelected }: ModelRendererProps
     }
   };
 
-  // Clone the scene so each instance is independent
-  const clonedScene = scene.clone();
-
-  // Apply selection highlight
-  if (isSelected) {
+  const clonedScene = sceneObject?.clone(true) ?? null;
+  if (clonedScene && isSelected) {
     clonedScene.traverse((child) => {
-      if (child instanceof THREE.Mesh && child.material) {
-        const mat = (child.material as THREE.MeshStandardMaterial).clone();
-        mat.emissive = new THREE.Color('#2a4a8a');
-        mat.emissiveIntensity = 0.4;
-        child.material = mat;
+      if (child instanceof THREE.Mesh) {
+        const baseMaterial = Array.isArray(child.material) ? child.material[0] : child.material;
+        const highlighted = (baseMaterial as THREE.MeshStandardMaterial).clone();
+        highlighted.emissive = new THREE.Color('#2a4a8a');
+        highlighted.emissiveIntensity = 0.35;
+        child.material = highlighted;
       }
     });
   }
 
   return (
     <group
-      ref={groupRef}
+      ref={setRefs}
       position={object.position}
       rotation={object.rotation}
-      scale={object.scale}
+      scale={[0.001, 0.001, 0.001]}
       onClick={handleClick}
     >
-      <primitive
-        object={clonedScene}
-        castShadow
-        receiveShadow
-      />
+      {clonedScene ? (
+        <primitive object={clonedScene} />
+      ) : (
+        <group>
+          <ProceduralObjectRenderer object={object} isSelected={isSelected} isFallback={!!loadError} />
+        </group>
+      )}
     </group>
   );
 }

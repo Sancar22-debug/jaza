@@ -19,6 +19,7 @@ export interface SceneObject {
   footprint?: [number, number][];
   visible: boolean;
   locked?: boolean; // Prevent accidental deletion of terrain
+  metadata?: Record<string, unknown>;
 }
 
 export type ToolMode = 'select' | 'move' | 'rotate' | 'scale' | 'ai-mask' | 'draw-land';
@@ -64,10 +65,82 @@ export type AIArchitectMode =
   | 'landscape'          // Landscaping, paths, gardens
   | 'modify';            // Modify existing structure
 
+export interface EnvironmentalSettings {
+  timeOfDay: string;
+  lightingVibe: string;
+}
+
 export interface AIArchitectContext {
   mode: AIArchitectMode;
   // Currently selected objects the AI should be aware of
   targetObjectIds: string[];
   // Scene summary for context
   sceneSummary?: string;
+  // AI-suggested environmental settings
+  environmentalSettings?: EnvironmentalSettings;
+}
+
+// ─── Generation Queue Types ───
+
+export type GenerationTaskStatus =
+  | 'queued'
+  | 'analyzing-scene'
+  | 'generating-assets'
+  | 'validating-placements'
+  | 'auto-repairing'
+  | 'complete'
+  | 'failed'
+  | 'cancelled';
+
+export type GenerationBackend = 'procedural-fence' | 'procedural-garden' | 'procedural-path' | 'hf3d' | 'image-to-3d';
+
+export interface GenerationTask {
+  id: string;
+  name: string;
+  type: string;
+  backend: GenerationBackend;
+  status: GenerationTaskStatus;
+  prompt?: string;
+  position?: [number, number, number];
+  rotation?: [number, number, number];
+  scale?: [number, number, number];
+  modelUrl?: string;
+  error?: string;
+  progressMessage?: string;
+  startedAt?: number;
+  completedAt?: number;
+}
+
+export interface GenerationQueue {
+  tasks: GenerationTask[];
+  activeTaskId: string | null;
+  overallStatus: 'idle' | 'running' | 'paused' | 'complete' | 'error';
+  totalTasks: number;
+  completedTasks: number;
+  failedTasks: number;
+}
+
+// ─── Placement Preview Types ───
+
+export interface PreviewElement {
+  id: string;
+  name: string;
+  type: string;
+  position: [number, number, number];
+  rotation: [number, number, number];
+  scale: [number, number, number];
+  dimensions: { width: number; height: number; depth: number };
+  modelUrl?: string;
+  material: { name: string; color: string; opacity?: number };
+  valid: boolean;
+  validationErrors?: string[];
+}
+
+export type PreviewState = 'hidden' | 'visible' | 'committing' | 'committed' | 'rejected';
+
+export interface PlacementPreview {
+  state: PreviewState;
+  elements: PreviewElement[];
+  designIntent: string;
+  environmentalSettings?: EnvironmentalSettings;
 }

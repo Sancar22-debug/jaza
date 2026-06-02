@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useSceneStore } from '../../store/useSceneStore';
+import { useUIStore } from '../../store/useUIStore';
 import { polygonToLocalCoords, polygonCentroid } from '../../utils/geoUtils';
 import MapSelectorModal from './MapSelectorModal';
 
@@ -153,6 +154,7 @@ export default function TopBar() {
   const setMapCenter = useSceneStore((s) => s.setMapCenter);
   const addObject = useSceneStore((s) => s.addObject);
   const clearScene = useSceneStore((s) => s.clearScene);
+  const requestSceneFocus = useUIStore((s) => s.requestSceneFocus);
 
   const handleImportArea = useCallback(async (bounds: any, mapFootprints?: any[][]) => {
     setShowMapModal(false);
@@ -275,6 +277,7 @@ export default function TopBar() {
         visible: true,
         locked: true,
       });
+      requestSceneFocus([landCenterX, 0, landCenterZ], Math.max(landWidth, landDepth, 24));
 
       setStatusMessage(`✓ Environment successfully loaded`);
       setTimeout(() => setStatusMessage(''), 4000);
@@ -285,7 +288,7 @@ export default function TopBar() {
     } finally {
       setIsLoading(false);
     }
-  }, [setMapCenter, addObject, clearScene]);
+  }, [setMapCenter, addObject, clearScene, requestSceneFocus]);
 
   return (
     <motion.div

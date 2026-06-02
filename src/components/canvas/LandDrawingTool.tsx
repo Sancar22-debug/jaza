@@ -2,12 +2,14 @@ import { useState, useCallback, useEffect } from 'react';
 import * as THREE from 'three';
 import type { ThreeEvent } from '@react-three/fiber';
 import { useSceneStore } from '../../store/useSceneStore';
+import { useUIStore } from '../../store/useUIStore';
 import { Line, Html } from '@react-three/drei';
 
 export default function LandDrawingTool() {
   const toolMode = useSceneStore((s) => s.toolMode);
   const setToolMode = useSceneStore((s) => s.setToolMode);
   const addObject = useSceneStore((s) => s.addObject);
+  const requestSceneFocus = useUIStore((s) => s.requestSceneFocus);
 
   const [points, setPoints] = useState<THREE.Vector3[]>([]);
   const [cursorPos, setCursorPos] = useState<THREE.Vector3 | null>(null);
@@ -63,6 +65,7 @@ export default function LandDrawingTool() {
             visible: true,
             locked: false, // Custom land is movable by default
           });
+          requestSceneFocus([cx, 0, cz], Math.max(w, d, 18));
         }
         
         // Reset and exit mode
@@ -74,7 +77,7 @@ export default function LandDrawingTool() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isActive, points, addObject, setToolMode]);
+  }, [isActive, points, addObject, requestSceneFocus, setToolMode]);
 
   const handleClick = useCallback((e: ThreeEvent<MouseEvent>) => {
     if (!isActive) return;

@@ -1,57 +1,113 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { useSceneStore } from '../../store/useSceneStore';
 import { useUIStore } from '../../store/useUIStore';
 import { useAIChatStore } from '../../store/useAIChatStore';
-import { generateModelFromPrompt } from '../../services/aiService';
-
-function generateId(): string {
-  return 'ai-' + Date.now().toString(36) + '-' + Math.random().toString(36).substring(2, 8);
-}
+import { createSceneObjectFromGeneratedElement, designWithAI } from '../../services/aiArchitectService';
+import type { GeneratedElement } from '../../services/aiArchitectService';
+import { computeSceneBounds } from '../../utils/spatialEngine';
 
 export default function MagicWandBar() {
   const [prompt, setPrompt] = useState('');
   const generation = useUIStore((s) => s.generation);
   const setGeneration = useUIStore((s) => s.setGeneration);
+  const requestSceneFocus = useUIStore((s) => s.requestSceneFocus);
+  const objects = useSceneStore((s) => s.objects);
   const addObject = useSceneStore((s) => s.addObject);
+  const selectObjects = useSceneStore((s) => s.selectObjects);
   const toggleAIPanel = useAIChatStore((s) => s.togglePanel);
   const isAIPanelOpen = useAIChatStore((s) => s.isOpen);
+  const openPanel = useAIChatStore((s) => s.openPanel);
+  const setPlacementPreview = useAIChatStore((s) => s.setPlacementPreview);
+  const placementPreview = useAIChatStore((s) => s.placementPreview);
+  const commitPlacementPreview = useAIChatStore((s) => s.commitPlacementPreview);
+  const rejectPlacementPreview = useAIChatStore((s) => s.rejectPlacementPreview);
 
   const isGenerating = generation.status === 'generating';
+
+  const insertGeneratedSceneObjects = useCallback((elements: GeneratedElement[]) => {
+    const sceneObjects = elements.map((element) => createSceneObjectFromGeneratedElement(element));
+    for (const sceneObject of sceneObjects) {
+      addObject(sceneObject);
+    }
+
+    const insertedIds = sceneObjects.map((sceneObject) => sceneObject.id);
+    if (insertedIds.length > 0) {
+      selectObjects(insertedIds);
+      const bounds = computeSceneBounds(sceneObjects);
+      if (bounds) {
+        requestSceneFocus(
+          [bounds.centerX, bounds.centerY, bounds.centerZ],
+          Math.max(bounds.width, bounds.depth, bounds.height, 12)
+        );
+      }
+    }
+
+    return insertedIds;
+  }, [addObject, requestSceneFocus, selectObjects]);
+
+  // Global keyboard shortcuts for preview commit / reject
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (!placementPreview || placementPreview.state !== 'visible') return;
+      // Don't trigger if user is typing in an input
+      const target = e.target as HTMLElement;
+      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return;
+
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        commitPlacementPreview();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        rejectPlacementPreview();
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [placementPreview, commitPlacementPreview, rejectPlacementPreview]);
 
   const handleGenerate = useCallback(async () => {
     if (!prompt.trim() || isGenerating) return;
 
-    setGeneration({ status: 'generating', prompt: prompt.trim(), progress: 'Initializing...' });
+    setGeneration({ status: 'generating', prompt: prompt.trim(), progress: 'Connecting to AI...' });
 
-    const result = await generateModelFromPrompt(prompt.trim(), (msg) => {
+    const result = await designWithAI(prompt.trim(), objects, (msg) => {
       setGeneration({ progress: msg });
     });
 
-    if (result.success && result.modelUrl) {
-      addObject({
-        id: generateId(),
-        name: prompt.trim().substring(0, 30),
-        type: 'ai-mesh',
-        position: [0, 0, 0],
-        rotation: [0, 0, 0],
-        scale: [1, 1, 1],
-        dimensions: { width: 5, height: 5, depth: 5 },
-        modelUrl: result.modelUrl,
-        material: { name: 'AI Generated', color: '#4b8eff' },
-        visible: true,
+    if (result.success && result.generated.length > 0) {
+      const insertedIds = insertGeneratedSceneObjects(result.generated);
+      setPlacementPreview(null);
+
+      // Environmental settings intentionally NOT applied — keep consistent environment
+
+      // Auto-open AI panel so the user sees commit/reject controls
+      if (!isAIPanelOpen) {
+        openPanel();
+      }
+
+      setGeneration({
+        status: insertedIds.length > 0 ? 'complete' : 'error',
+        progress: insertedIds.length > 0
+          ? `✓ ${insertedIds.length} element(s) added to scene`
+          : 'Backend generated a response, but no valid scene objects were inserted.',
       });
-      setGeneration({ status: 'complete', progress: '✅ Model generated!' });
+    } else if (result.success && result.generated.length === 0) {
+      // Environmental settings intentionally NOT applied — keep consistent environment
+      setGeneration({
+        status: 'error',
+        progress: result.message || 'Backend generated a response, but no valid scene objects were inserted.',
+      });
     } else {
       setGeneration({
         status: 'complete',
-        progress: result.error || 'AI generation failed. Make sure local AI server is running.',
+        progress: result.message || 'AI design failed. Check server.',
       });
     }
 
-    setTimeout(() => setGeneration({ status: 'idle', progress: '' }), 5000);
+    setTimeout(() => setGeneration({ status: 'idle', progress: '' }), 6000);
     setPrompt('');
-  }, [prompt, isGenerating, addObject, setGeneration]);
+  }, [prompt, isGenerating, objects, setGeneration, setPlacementPreview, openPanel, isAIPanelOpen]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -73,7 +129,7 @@ export default function MagicWandBar() {
           <button
             id="ai-architect-toggle"
             onClick={toggleAIPanel}
-            title="Open AI Architect Chat"
+            title="Open AI Land Designer"
             className={`
               shrink-0 w-[44px] h-[44px] rounded-xl flex items-center justify-center
               transition-all duration-300 shadow-lg
@@ -83,7 +139,7 @@ export default function MagicWandBar() {
               }
             `}
           >
-            <span className="icon-filled text-[22px]">architecture</span>
+            <span className="icon-filled text-[22px]">landscape</span>
           </button>
 
           {/* Main prompt bar */}
@@ -112,7 +168,7 @@ export default function MagicWandBar() {
               id="ai-prompt-input"
               type="text"
               className="bg-transparent border-none focus:ring-0 text-on-surface font-geist text-[15px] flex-1 min-w-0 placeholder-on-surface-variant/50 outline-none relative z-10"
-              placeholder="Describe any 3D object to generate with AI..."
+              placeholder="Tell AI what to design on your land..."
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               onKeyDown={handleKeyDown}
@@ -133,7 +189,7 @@ export default function MagicWandBar() {
                 }
               `}
             >
-              {isGenerating ? 'Generating...' : 'Generate'}
+              {isGenerating ? 'Designing...' : 'Design'}
             </button>
           </div>
         </div>

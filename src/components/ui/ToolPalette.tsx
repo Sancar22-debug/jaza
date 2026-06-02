@@ -1,6 +1,5 @@
 import { motion } from 'framer-motion';
 import { useSceneStore } from '../../store/useSceneStore';
-import { useUIStore } from '../../store/useUIStore';
 import type { ToolMode } from '../../types/scene';
 
 interface ToolButtonProps {
@@ -42,9 +41,6 @@ function ToolButton({ icon, title, mode, filled, index }: ToolButtonProps) {
 }
 
 export default function ToolPalette() {
-  const environmentPreset = useUIStore((s) => s.environmentPreset);
-  const setEnvironmentPreset = useUIStore((s) => s.setEnvironmentPreset);
-
   const tools: { icon: string; title: string; mode: ToolMode; filled?: boolean }[] = [
     { icon: 'near_me', title: 'Select (V)', mode: 'select', filled: true },
     { icon: 'open_with', title: 'Move (G)', mode: 'move' },
@@ -83,40 +79,6 @@ export default function ToolPalette() {
         >
           <span className="icon text-[20px]">brush</span>
         </motion.button>
-
-        <div className="w-[24px] h-px bg-white/10 my-[2px]" />
-
-        {/* Environment Toggle */}
-        <div className="flex flex-col gap-[2px] bg-black/20 rounded-full p-[3px]">
-          <button
-            onClick={() => setEnvironmentPreset('exterior')}
-            title="Exterior (Light)"
-            className={`
-              w-[30px] h-[30px] rounded-full flex items-center justify-center
-              transition-all duration-300
-              ${environmentPreset === 'exterior'
-                ? 'bg-surface-variant text-on-surface shadow-sm'
-                : 'text-on-surface-variant hover:text-on-surface'
-              }
-            `}
-          >
-            <span className="icon text-[16px]">light_mode</span>
-          </button>
-          <button
-            onClick={() => setEnvironmentPreset('interior')}
-            title="Interior (Dark)"
-            className={`
-              w-[30px] h-[30px] rounded-full flex items-center justify-center
-              transition-all duration-300
-              ${environmentPreset === 'interior'
-                ? 'bg-surface-variant text-on-surface shadow-sm'
-                : 'text-on-surface-variant hover:text-on-surface'
-              }
-            `}
-          >
-            <span className="icon text-[16px]">dark_mode</span>
-          </button>
-        </div>
       </div>
     </motion.div>
   );

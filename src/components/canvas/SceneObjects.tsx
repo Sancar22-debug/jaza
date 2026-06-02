@@ -5,8 +5,10 @@ import type { SceneObject } from '../../types/scene';
 import type { ThreeEvent } from '@react-three/fiber';
 import { TransformControls } from '@react-three/drei';
 import { useUIStore } from '../../store/useUIStore';
+import { ProceduralObjectRenderer } from './ProceduralObjectRenderer';
 import ModelRenderer from './ModelRenderer';
 import HumanScaleFigure from './HumanScaleFigure';
+import { computeBoundingBox, boxesOverlap2D } from '../../utils/spatialEngine';
 
 const ObjectTransformControls = ({ 
   objectRef, 
@@ -321,7 +323,7 @@ interface PlaceholderMeshProps {
   isSelected: boolean;
 }
 
-function PlaceholderMesh({ object, isSelected, objRef }: PlaceholderMeshProps & { objRef?: (node: THREE.Object3D | null) => void }) {
+function InteractiveProceduralMesh({ object, isSelected, objRef }: PlaceholderMeshProps & { objRef?: (node: THREE.Object3D | null) => void }) {
   const selectObject = useSceneStore((s) => s.selectObject);
   const toggleSelection = useSceneStore((s) => s.toggleSelection);
   const openContextMenu = useSceneStore((s) => s.openContextMenu);
@@ -344,33 +346,9 @@ function PlaceholderMesh({ object, isSelected, objRef }: PlaceholderMeshProps & 
   };
 
   return (
-    <mesh
-      ref={objRef}
-      position={object.position}
-      rotation={object.rotation}
-      scale={object.scale}
-      onClick={handleClick}
-      onContextMenu={handleContextMenu}
-      castShadow
-      receiveShadow
-    >
-      <boxGeometry args={[1, 1, 1]} />
-      <meshStandardMaterial
-        color={object.material.color}
-        roughness={0.6}
-        metalness={0.3}
-        emissive={isSelected ? '#2a4a8a' : '#1a2a5a'}
-        emissiveIntensity={isSelected ? 0.5 : 0.15}
-        transparent
-        opacity={object.material.opacity ?? 0.85}
-      />
-      {isSelected && (
-        <lineSegments>
-          <edgesGeometry args={[new THREE.BoxGeometry(1, 1, 1)]} />
-          <lineBasicMaterial color="#adc6ff" linewidth={1} />
-        </lineSegments>
-      )}
-    </mesh>
+    <group onClick={handleClick} onContextMenu={handleContextMenu}>
+      <ProceduralObjectRenderer object={object} isSelected={isSelected} objRef={objRef} isFallback={true} />
+    </group>
   );
 }
 
@@ -425,11 +403,11 @@ function TerrainMesh({ object, isSelected, objRef }: TerrainMeshProps & { objRef
         geometry={geometry}
       >
         <meshStandardMaterial
-          color={object.material.color}
-          roughness={0.95}
-          metalness={0}
-          emissive={isSelected ? '#2a4a2a' : '#0a1a0a'}
-          emissiveIntensity={isSelected ? 0.3 : 0.15}
+          color={object.material.color || '#95b78f'}
+          roughness={0.9}
+          metalness={0.02}
+          emissive={isSelected ? '#7aa772' : '#2c4d2b'}
+          emissiveIntensity={isSelected ? 0.16 : 0.04}
           transparent={object.material.opacity !== undefined && object.material.opacity < 1}
           opacity={object.material.opacity ?? 1}
         />
@@ -453,12 +431,92 @@ function TerrainMesh({ object, isSelected, objRef }: TerrainMeshProps & { objRef
         <mesh key={i} position={[cx, 0.1, -cz]} castShadow>
           <cylinderGeometry args={[0.3, 0.3, 0.2, 8]} />
           <meshStandardMaterial
-            color={isSelected ? '#8aca8a' : '#5a8a5a'}
-            emissive="#2a4a2a"
-            emissiveIntensity={0.3}
+            color={isSelected ? '#93bb8e' : '#6e9771'}
+            emissive="#4f7351"
+            emissiveIntensity={0.12}
           />
         </mesh>
       ))}
+    </group>
+  );
+}
+
+/**
+ * Draw red wireframe boxes around overlapping objects and objects outside terrain.
+ */
+function OverlapWarnings({ objects }: { objects: SceneObject[] }) {
+  const terrain = objects.find((o) => o.type === 'terrain');
+
+  const { overlaps, outsideTerrain } = useMemo(() => {
+    const nonTerrain = objects.filter((o) => o.type !== 'terrain' && o.visible);
+    const pairs: { a: SceneObject; b: SceneObject }[] = [];
+    for (let i = 0; i < nonTerrain.length; i++) {
+      for (let j = i + 1; j < nonTerrain.length; j++) {
+        const bboxA = computeBoundingBox(nonTerrain[i]);
+        const bboxB = computeBoundingBox(nonTerrain[j]);
+        if (boxesOverlap2D(bboxA, bboxB, 0)) {
+          pairs.push({ a: nonTerrain[i], b: nonTerrain[j] });
+        }
+      }
+    }
+
+    const outside: SceneObject[] = [];
+    if (terrain) {
+      const tBbox = terrain.footprint && terrain.footprint.length >= 3
+        ? (() => {
+            const [px, , pz] = terrain.position;
+            let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+            for (const [fx, fz] of terrain.footprint!) {
+              minX = Math.min(minX, px + fx); maxX = Math.max(maxX, px + fx);
+              minZ = Math.min(minZ, pz + fz); maxZ = Math.max(maxZ, pz + fz);
+            }
+            return { minX, maxX, minZ, maxZ };
+          })()
+        : (() => {
+            const tb = computeBoundingBox(terrain);
+            return { minX: tb.minX, maxX: tb.maxX, minZ: tb.minZ, maxZ: tb.maxZ };
+          })();
+
+      for (const obj of nonTerrain) {
+        const bbox = computeBoundingBox(obj);
+        if (bbox.minX < tBbox.minX || bbox.maxX > tBbox.maxX || bbox.minZ < tBbox.minZ || bbox.maxZ > tBbox.maxZ) {
+          outside.push(obj);
+        }
+      }
+    }
+
+    return { overlaps: pairs, outsideTerrain: outside };
+  }, [objects, terrain]);
+
+  if (overlaps.length === 0 && outsideTerrain.length === 0) return null;
+
+  return (
+    <group>
+      {overlaps.map((pair, idx) => {
+        const bboxA = computeBoundingBox(pair.a);
+        const bboxB = computeBoundingBox(pair.b);
+        return (
+          <group key={`overlap-${idx}`}>
+            <mesh position={[bboxA.centerX, bboxA.centerY + bboxA.height / 2, bboxA.centerZ]}>
+              <boxGeometry args={[bboxA.width, bboxA.height, bboxA.depth]} />
+              <meshBasicMaterial color="#ff3333" wireframe transparent opacity={0.5} />
+            </mesh>
+            <mesh position={[bboxB.centerX, bboxB.centerY + bboxB.height / 2, bboxB.centerZ]}>
+              <boxGeometry args={[bboxB.width, bboxB.height, bboxB.depth]} />
+              <meshBasicMaterial color="#ff3333" wireframe transparent opacity={0.5} />
+            </mesh>
+          </group>
+        );
+      })}
+      {outsideTerrain.map((obj) => {
+        const bbox = computeBoundingBox(obj);
+        return (
+          <mesh key={`outside-${obj.id}`} position={[bbox.centerX, bbox.centerY + bbox.height / 2, bbox.centerZ]}>
+            <boxGeometry args={[bbox.width, bbox.height, bbox.depth]} />
+            <meshBasicMaterial color="#ff8800" wireframe transparent opacity={0.5} />
+          </mesh>
+        );
+      })}
     </group>
   );
 }
@@ -532,11 +590,12 @@ export default function SceneObjects() {
                   key={obj.id}
                   object={obj}
                   isSelected={isSelected}
+                  objRef={objRef}
                 />
               );
             }
             return (
-              <PlaceholderMesh
+              <InteractiveProceduralMesh
                 key={obj.id}
                 object={obj}
                 isSelected={isSelected}
@@ -555,7 +614,7 @@ export default function SceneObjects() {
           case 'building':
           default:
             return (
-              <PlaceholderMesh
+              <InteractiveProceduralMesh
                 key={obj.id}
                 object={obj}
                 isSelected={isSelected}
@@ -564,6 +623,8 @@ export default function SceneObjects() {
             );
         }
       })}
+
+      <OverlapWarnings objects={objects} />
 
       {selectedObjectIds.length > 0 && primaryMesh && (
         <ObjectTransformControls 

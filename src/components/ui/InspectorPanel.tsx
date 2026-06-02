@@ -1,7 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useSceneStore } from '../../store/useSceneStore';
 import { useUIStore } from '../../store/useUIStore';
+import {
+  computeBoundingBox,
+  boxesOverlap2D,
+  computeNearestNeighbors,
+  computeClearanceDistances,
+  isRealisticScale,
+} from '../../utils/spatialEngine';
+import type { SceneObject } from '../../types/scene';
 
 function NumberInput({ label, value, onChange, unit = 'm' }: {
   label: string; value: number; onChange: (v: number) => void; unit?: string;
@@ -58,6 +66,178 @@ function SectionHeader({ title, isOpen, onToggle }: { title: string; isOpen: boo
   );
 }
 
+function SpatialInfoSection({ sel, objects, isOpen, onToggle }: {
+  sel: SceneObject;
+  objects: SceneObject[];
+  isOpen: boolean;
+  onToggle: () => void;
+}) {
+  const terrain = objects.find((o) => o.type === 'terrain');
+
+  const spatialInfo = useMemo(() => {
+    const bbox = computeBoundingBox(sel);
+    const overlaps = objects.filter((o) => {
+      if (o.id === sel.id || o.type === 'terrain' || !o.visible) return false;
+      const otherBbox = computeBoundingBox(o);
+      return boxesOverlap2D(bbox, otherBbox, 0);
+    });
+
+    let insideTerrain = true;
+    if (terrain) {
+      const tBbox = terrain.footprint && terrain.footprint.length >= 3
+        ? (() => {
+            const [px, , pz] = terrain.position;
+            let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+            for (const [fx, fz] of terrain.footprint!) {
+              const wx = px + fx;
+              const wz = pz + fz;
+              minX = Math.min(minX, wx); maxX = Math.max(maxX, wx);
+              minZ = Math.min(minZ, wz); maxZ = Math.max(maxZ, wz);
+            }
+            return { minX, maxX, minZ, maxZ, centerX: (minX + maxX) / 2, centerZ: (minZ + maxZ) / 2 };
+          })()
+        : (() => {
+            const tb = computeBoundingBox(terrain);
+            return { minX: tb.minX, maxX: tb.maxX, minZ: tb.minZ, maxZ: tb.maxZ, centerX: tb.centerX, centerZ: tb.centerZ };
+          })();
+      insideTerrain = bbox.minX >= tBbox.minX && bbox.maxX <= tBbox.maxX && bbox.minZ >= tBbox.minZ && bbox.maxZ <= tBbox.maxZ;
+    }
+
+    const distToEdges = terrain
+      ? (() => {
+          const tBbox = terrain.footprint && terrain.footprint.length >= 3
+            ? (() => {
+                const [px, , pz] = terrain.position;
+                let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+                for (const [fx, fz] of terrain.footprint!) {
+                  minX = Math.min(minX, px + fx); maxX = Math.max(maxX, px + fx);
+                  minZ = Math.min(minZ, pz + fz); maxZ = Math.max(maxZ, pz + fz);
+                }
+                return { minX, maxX, minZ, maxZ };
+              })()
+            : (() => {
+                const tb = computeBoundingBox(terrain);
+                return { minX: tb.minX, maxX: tb.maxX, minZ: tb.minZ, maxZ: tb.maxZ };
+              })();
+          return {
+            north: Math.round((tBbox.maxZ - bbox.maxZ) * 100) / 100,
+            south: Math.round((bbox.minZ - tBbox.minZ) * 100) / 100,
+            east: Math.round((tBbox.maxX - bbox.maxX) * 100) / 100,
+            west: Math.round((bbox.minX - tBbox.minX) * 100) / 100,
+          };
+        })()
+      : null;
+
+    const nearest = computeNearestNeighbors(sel, objects, 3);
+    const clearances = computeClearanceDistances(sel, objects);
+    const realistic = isRealisticScale(sel);
+
+    return { bbox, overlaps, insideTerrain, distToEdges, nearest, clearances, realistic };
+  }, [sel, objects, terrain]);
+
+  return (
+    <div className="space-y-[16px]">
+      <div className="w-full h-px bg-white/5" />
+      <SectionHeader title="Spatial Awareness" isOpen={isOpen} onToggle={onToggle} />
+      {isOpen && (
+        <div className="bg-black/20 border border-white/5 rounded-lg p-[12px] space-y-[8px]">
+          {/* Overlap warnings */}
+          {spatialInfo.overlaps.length > 0 && (
+            <div className="flex items-start gap-[6px] text-error/80">
+              <span className="icon text-[14px] mt-[1px]">warning</span>
+              <div>
+                <span className="font-geist text-[11px] font-medium">Overlaps with:</span>
+                <div className="font-geist text-[10px] text-error/60">
+                  {spatialInfo.overlaps.map((o) => o.name).join(', ')}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Outside terrain warning */}
+          {!spatialInfo.insideTerrain && (
+            <div className="flex items-start gap-[6px] text-error/80">
+              <span className="icon text-[14px] mt-[1px]">warning</span>
+              <span className="font-geist text-[11px] font-medium">Outside land boundary</span>
+            </div>
+          )}
+
+          {/* Scale realism */}
+          {!spatialInfo.realistic && (
+            <div className="flex items-start gap-[6px] text-amber-400/80">
+              <span className="icon text-[14px] mt-[1px]">straighten</span>
+              <span className="font-geist text-[11px] font-medium">Scale may be unrealistic</span>
+            </div>
+          )}
+
+          {/* Distance to edges */}
+          {spatialInfo.distToEdges && (
+            <>
+              <div className="flex justify-between items-center">
+                <span className="text-on-surface-variant font-geist text-[10px]">Dist. to North edge</span>
+                <span className="font-mono text-[11px] text-on-surface">{spatialInfo.distToEdges.north}m</span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span className="text-on-surface-variant font-geist text-[10px]">Dist. to South edge</span>
+                <span className="font-mono text-[11px] text-on-surface">{spatialInfo.distToEdges.south}m</span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span className="text-on-surface-variant font-geist text-[10px]">Dist. to East edge</span>
+                <span className="font-mono text-[11px] text-on-surface">{spatialInfo.distToEdges.east}m</span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span className="text-on-surface-variant font-geist text-[10px]">Dist. to West edge</span>
+                <span className="font-mono text-[11px] text-on-surface">{spatialInfo.distToEdges.west}m</span>
+              </div>
+            </>
+          )}
+
+          {/* Nearest neighbors */}
+          {spatialInfo.nearest.length > 0 && (
+            <>
+              <div className="border-t border-white/5 pt-[6px] mt-[4px]">
+                <span className="text-on-surface-variant font-geist text-[10px] font-medium">Nearest Objects</span>
+              </div>
+              {spatialInfo.nearest.map((n) => (
+                <div key={n.id} className="flex justify-between items-center">
+                  <span className="text-on-surface-variant font-geist text-[10px]">{n.name} ({n.direction})</span>
+                  <span className="font-mono text-[10px] text-on-surface-variant/70">{n.centerDistance}m</span>
+                </div>
+              ))}
+            </>
+          )}
+
+          {/* Clearance distances */}
+          {Object.keys(spatialInfo.clearances).length > 0 && (
+            <>
+              <div className="border-t border-white/5 pt-[6px] mt-[4px]">
+                <span className="text-on-surface-variant font-geist text-[10px] font-medium">Edge Clearances</span>
+              </div>
+              {Object.entries(spatialInfo.clearances).slice(0, 3).map(([id, dist]) => {
+                const name = objects.find((o) => o.id === id)?.name || id;
+                return (
+                  <div key={id} className="flex justify-between items-center">
+                    <span className="text-on-surface-variant font-geist text-[10px] truncate max-w-[120px]">{name}</span>
+                    <span className="font-mono text-[10px] text-on-surface-variant/70">{dist}m</span>
+                  </div>
+                );
+              })}
+            </>
+          )}
+
+          {/* Bounding box */}
+          <div className="flex justify-between items-center border-t border-white/5 pt-[6px] mt-[4px]">
+            <span className="text-on-surface-variant font-geist text-[10px]">World BBox (W×H×D)</span>
+            <span className="font-mono text-[10px] text-on-surface-variant/70">
+              {spatialInfo.bbox.width.toFixed(1)}×{spatialInfo.bbox.height.toFixed(1)}×{spatialInfo.bbox.depth.toFixed(1)}m
+            </span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function InspectorPanel() {
   const inspectorMode = useUIStore((s) => s.inspectorMode);
   const setInspectorMode = useUIStore((s) => s.setInspectorMode);
@@ -72,6 +252,7 @@ export default function InspectorPanel() {
   const [snappingOpen, setSnappingOpen] = useState(false);
   const [dimensionsOpen, setDimensionsOpen] = useState(true);
   const [materialOpen, setMaterialOpen] = useState(true);
+  const [spatialOpen, setSpatialOpen] = useState(true);
   const [metricsViewActive, setMetricsViewActive] = useState(true);
 
   const sels = objects.filter((o) => selectedObjectIds.includes(o.id));
@@ -320,6 +501,7 @@ export default function InspectorPanel() {
                     </div>
                   )}
                 </div>
+                {sel.type !== 'terrain' && <SpatialInfoSection sel={sel} objects={objects} isOpen={spatialOpen} onToggle={() => setSpatialOpen(!spatialOpen)} />}
               </motion.div>
             ) : isMulti ? (
               <motion.div key="multi" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} className="flex flex-col gap-[24px]">

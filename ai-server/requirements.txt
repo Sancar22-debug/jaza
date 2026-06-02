@@ -1,10 +1,32 @@
+# Jaza AI Land Designer — Multi-Pipeline Server
+# =============================================
+
+# Server
 fastapi>=0.110.0
 uvicorn>=0.29.0
+python-multipart>=0.0.9
+
+# 3D Generation
 torch>=2.0.0
 torchvision>=0.15.0
 trimesh>=4.0.0
 numpy>=1.24.0
 pillow>=10.0.0
+scipy>=1.11.0
+
+# TripoSR (Image-to-3D)
+# Installed separately: pip install git+https://github.com/VAST-AI-Research/TripoSR.git
+huggingface-hub>=0.20.0
+transformers>=4.35.0
+accelerate>=0.25.0
+rembg>=2.0.50
+
+# AI Brain
+google-genai>=1.0.0
+
+# Utilities
 PyYAML
-ipywidgets
-shap-e @ git+https://github.com/openai/shap-e.git
+einops
+
+# HuggingFace / Gradio for text-to-3D
+gradio_client>=1.0.0

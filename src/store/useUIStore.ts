@@ -1,5 +1,11 @@
 import { create } from 'zustand';
-import type { GenerationRequest } from '../types/scene';
+import type { GenerationRequest, EnvironmentalSettings } from '../types/scene';
+
+interface SceneFocusRequest {
+  center: [number, number, number];
+  radius: number;
+  nonce: number;
+}
 
 interface UIState {
   inspectorMode: 'casual' | 'pro';
@@ -8,6 +14,8 @@ interface UIState {
   environmentPreset: 'exterior' | 'interior';
   transformDelta: string | null;
   snapSettings: { translate: number; rotate: number; scale: number; enabled: boolean };
+  environmentalSettings: EnvironmentalSettings | null;
+  sceneFocusRequest: SceneFocusRequest | null;
 
   // Actions
   setInspectorMode: (mode: 'casual' | 'pro') => void;
@@ -16,6 +24,9 @@ interface UIState {
   setEnvironmentPreset: (preset: 'exterior' | 'interior') => void;
   setTransformDelta: (delta: string | null) => void;
   setSnapSettings: (settings: Partial<{ translate: number; rotate: number; scale: number; enabled: boolean }>) => void;
+  setEnvironmentalSettings: (settings: EnvironmentalSettings | null) => void;
+  requestSceneFocus: (center: [number, number, number], radius?: number) => void;
+  clearSceneFocusRequest: () => void;
 }
 
 export const useUIStore = create<UIState>((set) => ({
@@ -28,6 +39,8 @@ export const useUIStore = create<UIState>((set) => ({
   environmentPreset: 'exterior',
   transformDelta: null,
   snapSettings: { translate: 1, rotate: 15, scale: 0.25, enabled: true },
+  environmentalSettings: null,
+  sceneFocusRequest: null,
 
   setInspectorMode: (mode) => set({ inspectorMode: mode }),
 
@@ -43,4 +56,17 @@ export const useUIStore = create<UIState>((set) => ({
   setTransformDelta: (delta) => set({ transformDelta: delta }),
 
   setSnapSettings: (settings) => set((state) => ({ snapSettings: { ...state.snapSettings, ...settings } })),
+
+  setEnvironmentalSettings: (settings) => set({ environmentalSettings: settings }),
+
+  requestSceneFocus: (center, radius = 20) =>
+    set({
+      sceneFocusRequest: {
+        center,
+        radius,
+        nonce: Date.now(),
+      },
+    }),
+
+  clearSceneFocusRequest: () => set({ sceneFocusRequest: null }),
 }));
