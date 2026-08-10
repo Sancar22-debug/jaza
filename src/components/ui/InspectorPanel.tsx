@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState, useMemo } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { useCallback, useState, useMemo, useRef, type ChangeEvent } from 'react';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { useSceneStore } from '../../store/useSceneStore';
 import { useUIStore } from '../../store/useUIStore';
 import {
@@ -10,23 +10,24 @@ import {
   isRealisticScale,
 } from '../../utils/spatialEngine';
 import type { SceneObject } from '../../types/scene';
+import SceneExplorer from './SceneExplorer';
+import EnvironmentEditor from './EnvironmentEditor';
 
 function NumberInput({ label, value, onChange, unit = 'm' }: {
   label: string; value: number; onChange: (v: number) => void; unit?: string;
 }) {
-  const [lv, setLv] = useState(value.toFixed(2));
-  const [focused, setFocused] = useState(false);
-
-  useEffect(() => { if (!focused) setLv(value.toFixed(2)); }, [value, focused]);
+  const [draft, setDraft] = useState<string | null>(null);
+  const focused = draft !== null;
+  const displayValue = draft ?? value.toFixed(2);
 
   return (
     <div className={`bg-black/20 border rounded p-[8px] flex flex-col transition-all duration-200 ${focused ? 'border-primary/40' : 'border-white/5'}`}>
       <span className="text-on-surface-variant font-geist text-[10px] font-semibold tracking-widest mb-[4px]">{label}</span>
       <div className="flex items-end justify-between">
-        <input type="text" className="value-input" value={lv}
-          onChange={(e) => setLv(e.target.value)}
-          onFocus={() => setFocused(true)}
-          onBlur={() => { setFocused(false); const p = parseFloat(lv); if (!isNaN(p)) onChange(p); else setLv(value.toFixed(2)); }}
+        <input type="text" className="value-input" value={displayValue}
+          onChange={(e) => setDraft(e.target.value)}
+          onFocus={() => setDraft(value.toFixed(2))}
+          onBlur={() => { const p = parseFloat(displayValue); setDraft(null); if (!isNaN(p)) onChange(p); }}
           onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
         />
         <span className="text-on-surface-variant/50 font-geist text-[10px] font-semibold tracking-widest ml-[4px]">{unit}</span>
@@ -38,18 +39,17 @@ function NumberInput({ label, value, onChange, unit = 'm' }: {
 function DimensionRow({ label, value, onChange, unit = 'm' }: {
   label: string; value: number; onChange: (v: number) => void; unit?: string;
 }) {
-  const [lv, setLv] = useState(value.toFixed(2));
-  const [focused, setFocused] = useState(false);
-
-  useEffect(() => { if (!focused) setLv(value.toFixed(2)); }, [value, focused]);
+  const [draft, setDraft] = useState<string | null>(null);
+  const focused = draft !== null;
+  const displayValue = draft ?? value.toFixed(2);
 
   return (
     <div className={`flex items-center justify-between bg-black/20 border rounded px-[8px] py-[6px] transition-all duration-200 ${focused ? 'border-primary/40' : 'border-white/5'}`}>
       <span className="text-on-surface-variant font-geist text-[10px] font-semibold tracking-widest w-[40px]">{label}</span>
-      <input type="text" className="value-input flex-1 text-right" value={lv}
-        onChange={(e) => setLv(e.target.value)}
-        onFocus={() => setFocused(true)}
-        onBlur={() => { setFocused(false); const p = parseFloat(lv); if (!isNaN(p) && p > 0) onChange(p); else setLv(value.toFixed(2)); }}
+      <input type="text" className="value-input flex-1 text-right" value={displayValue}
+        onChange={(e) => setDraft(e.target.value)}
+        onFocus={() => setDraft(value.toFixed(2))}
+        onBlur={() => { const p = parseFloat(displayValue); setDraft(null); if (!isNaN(p) && p > 0) onChange(p); }}
         onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
       />
       <span className="text-on-surface-variant/50 font-geist text-[10px] font-semibold tracking-widest ml-[8px] w-[20px] text-right">{unit}</span>
@@ -239,10 +239,19 @@ function SpatialInfoSection({ sel, objects, isOpen, onToggle }: {
 }
 
 export default function InspectorPanel() {
+  const shouldReduceMotion = useReducedMotion();
+  const textureInputRef = useRef<HTMLInputElement>(null);
   const inspectorMode = useUIStore((s) => s.inspectorMode);
   const setInspectorMode = useUIStore((s) => s.setInspectorMode);
   const snapSettings = useUIStore((s) => s.snapSettings);
   const setSnapSettings = useUIStore((s) => s.setSnapSettings);
+  const transformSpace = useUIStore((s) => s.transformSpace);
+  const setTransformSpace = useUIStore((s) => s.setTransformSpace);
+  const workspacePanelTab = useUIStore((s) => s.workspacePanelTab);
+  const setWorkspacePanelTab = useUIStore((s) => s.setWorkspacePanelTab);
+  const workspacePanelOpen = useUIStore((s) => s.workspacePanelOpen);
+  const setWorkspacePanelOpen = useUIStore((s) => s.setWorkspacePanelOpen);
+  const setFileOperation = useUIStore((s) => s.setFileOperation);
   const selectedObjectIds = useSceneStore((s) => s.selectedObjectIds);
   const objects = useSceneStore((s) => s.objects);
   const updateObjects = useSceneStore((s) => s.updateObjects);
@@ -275,7 +284,7 @@ export default function InspectorPanel() {
   const handleDim = useCallback((dim: 'width'|'height'|'depth', v: number) => {
     if (!sel) return;
     const nd = { ...sel.dimensions, [dim]: v };
-    if (sel.type === 'osm-building') {
+    if (sel.type === 'osm-building' || sel.type === 'terrain' || sel.type === 'part') {
       updateObject(sel.id, { dimensions: nd });
     } else {
       updateObject(sel.id, { dimensions: nd, scale: [nd.width, nd.height, nd.depth] });
@@ -298,19 +307,114 @@ export default function InspectorPanel() {
     updateObjects(selectedObjectIds, { material: { ...sels[0].material, opacity } });
   }, [sels, selectedObjectIds, updateObjects]);
 
+  const handleSurfaceProperty = useCallback((property: 'roughness' | 'metalness', value: number) => {
+    if (sels.length === 0) return;
+    updateObjects(selectedObjectIds, { material: { ...sels[0].material, [property]: value } });
+  }, [sels, selectedObjectIds, updateObjects]);
+
+  const handleTexture = useCallback((event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || sels.length === 0) return;
+    if (!file.type.startsWith('image/')) {
+      setFileOperation({ status: 'error', message: 'Choose a PNG, JPG, or WebP texture image.' });
+      return;
+    }
+    if (file.size > 12 * 1024 * 1024) {
+      setFileOperation({ status: 'error', message: 'Texture is larger than 12 MB. Optimize it before importing.' });
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') return;
+      updateObjects(selectedObjectIds, {
+        material: {
+          ...sels[0].material,
+          textureUrl: reader.result,
+          textureName: file.name,
+          textureRepeat: sels[0].material.textureRepeat ?? [1, 1],
+        },
+      });
+      setFileOperation({ status: 'success', message: `${file.name} applied to ${selectedObjectIds.length} object${selectedObjectIds.length === 1 ? '' : 's'}` });
+    };
+    reader.onerror = () => setFileOperation({ status: 'error', message: 'Texture file could not be read.' });
+    reader.readAsDataURL(file);
+  }, [selectedObjectIds, sels, setFileOperation, updateObjects]);
+
+  const removeTexture = useCallback(() => {
+    if (sels.length === 0) return;
+    const material = { ...sels[0].material };
+    delete material.textureUrl;
+    delete material.textureName;
+    delete material.textureRepeat;
+    updateObjects(selectedObjectIds, { material });
+    setFileOperation({ status: 'success', message: 'Texture removed' });
+  }, [selectedObjectIds, sels, setFileOperation, updateObjects]);
+
   return (
-    <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1], delay: 0.3 }} className="pointer-events-auto absolute right-[16px] top-[72px] bottom-[80px] w-[280px]">
-      <div className="glass rounded-xl h-full flex flex-col overflow-hidden">
-        <div className="p-[16px] border-b border-white/5 flex items-center justify-between shrink-0">
-          <h2 className="font-geist text-[16px] font-semibold text-on-surface">Inspector</h2>
-          <div className="flex bg-black/20 rounded-lg p-[4px]">
-            {(['casual','pro'] as const).map(m => (
-              <button key={m} onClick={() => setInspectorMode(m)} className={`px-[8px] py-[4px] rounded font-geist text-[12px] font-medium tracking-wide transition-all duration-200 ${inspectorMode === m ? 'bg-surface-variant text-on-surface shadow-sm' : 'text-on-surface-variant hover:text-on-surface'}`}>
-                {m.charAt(0).toUpperCase() + m.slice(1)}
-              </button>
-            ))}
+    <>
+      <AnimatePresence initial={false}>
+      {workspacePanelOpen && (
+      <motion.aside
+        key="workspace-panel"
+        initial={{ opacity: 0, x: 300 }}
+        animate={{ opacity: 1, x: 0 }}
+        exit={{ opacity: 0, x: 300 }}
+        transition={{ duration: shouldReduceMotion ? 0 : 0.34, ease: [0.16, 1, 0.3, 1] }}
+        className="pointer-events-auto absolute right-0 top-0 bottom-0 w-[300px] max-[900px]:left-[72px] max-[900px]:right-[8px] max-[900px]:top-auto max-[900px]:bottom-[82px] max-[900px]:h-[260px] max-[900px]:w-auto"
+        aria-label="Jaza Workspace"
+      >
+      <div className="h-full flex flex-col overflow-hidden bg-surface/95 backdrop-blur-2xl border-l border-white/10 shadow-[-12px_0_40px_rgba(0,0,0,0.28)] max-[900px]:rounded-xl max-[900px]:border">
+        <div className="px-[13px] py-[11px] flex items-center justify-between shrink-0">
+          <div className="min-w-0">
+            <h2 className="font-geist text-[13px] font-semibold text-on-surface">Jaza Workspace</h2>
+            <p className="font-geist text-[9px] tracking-[0.12em] uppercase text-on-surface-variant/35">Real-space scene editor</p>
+          </div>
+          <div className="flex items-center gap-[6px]">
+            {workspacePanelTab === 'properties' && <div className="flex bg-black/20 rounded-md p-[3px]">
+              {(['casual','pro'] as const).map(m => (
+                <button key={m} onClick={() => setInspectorMode(m)} className={`px-[7px] py-[3px] rounded font-geist text-[9px] font-medium tracking-wide transition-all duration-200 ${inspectorMode === m ? 'bg-surface-variant text-on-surface shadow-sm' : 'text-on-surface-variant hover:text-on-surface'}`}>
+                  {m.charAt(0).toUpperCase() + m.slice(1)}
+                </button>
+              ))}
+            </div>}
+            <button
+              type="button"
+              onClick={() => setWorkspacePanelOpen(false)}
+              className="w-[27px] h-[27px] rounded-md flex items-center justify-center text-on-surface-variant/45 hover:text-on-surface hover:bg-white/7 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70"
+              aria-label="Hide Workspace panel"
+              title="Hide Workspace panel"
+            >
+              <span className="icon text-[17px]">right_panel_close</span>
+            </button>
           </div>
         </div>
+        <div className="mx-[8px] mb-[7px] p-[3px] rounded-lg bg-black/20 border border-white/5 grid grid-cols-3 gap-[2px] shrink-0" role="tablist" aria-label="Workspace panels">
+          {([
+            { id: 'workspace' as const, label: 'Scene', icon: 'account_tree' },
+            { id: 'properties' as const, label: 'Properties', icon: 'tune' },
+            { id: 'environment' as const, label: 'World', icon: 'wb_twilight' },
+          ]).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={workspacePanelTab === tab.id}
+              onClick={() => setWorkspacePanelTab(tab.id)}
+              className={`h-[30px] rounded-md flex items-center justify-center gap-[5px] font-geist text-[9px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70 transition-colors ${workspacePanelTab === tab.id ? 'bg-surface-container-high text-primary shadow-sm' : 'text-on-surface-variant/45 hover:text-on-surface hover:bg-white/4'}`}
+            >
+              <span className="icon text-[14px]">{tab.icon}</span>
+              <span>{tab.label}</span>
+            </button>
+          ))}
+        </div>
+
+        {workspacePanelTab === 'workspace' ? (
+          <SceneExplorer />
+        ) : workspacePanelTab === 'environment' ? (
+          <EnvironmentEditor />
+        ) : <>
         <div className="p-[16px] overflow-y-auto flex-1 flex flex-col gap-[24px]">
           {inspectorMode === 'pro' && (
             <div className="space-y-[16px]">
@@ -331,6 +435,18 @@ export default function InspectorPanel() {
                         <NumberInput label="SCALE" value={snapSettings.scale} unit="x" onChange={(v) => setSnapSettings({ scale: v })} />
                       </div>
                     )}
+                    <div className="grid grid-cols-2 gap-[5px] rounded-lg bg-black/20 border border-white/5 p-[4px]">
+                      {(['world', 'local'] as const).map((space) => (
+                        <button
+                          type="button"
+                          key={space}
+                          onClick={() => setTransformSpace(space)}
+                          className={`h-[28px] rounded-md font-geist text-[10px] capitalize transition-colors ${transformSpace === space ? 'bg-surface-container-high text-primary' : 'text-on-surface-variant/50 hover:text-on-surface'}`}
+                        >
+                          {space} axes
+                        </button>
+                      ))}
+                    </div>
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -342,8 +458,26 @@ export default function InspectorPanel() {
             {sel ? (
               <motion.div key={sel.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} className="flex flex-col gap-[24px]">
                 <div className="flex items-center gap-[8px]">
-                  <span className="icon text-primary text-[18px]">{sel.type === 'terrain' ? 'landscape' : sel.type === 'osm-building' ? 'apartment' : sel.type === 'ai-mesh' ? 'auto_awesome' : sel.type === 'human-scale' ? 'person' : 'cube'}</span>
-                  <span className="font-geist text-[13px] text-on-surface truncate flex-1">{sel.name}</span>
+                  <span className="icon text-primary text-[18px]">{sel.type === 'terrain' ? 'landscape' : sel.type === 'osm-building' ? 'apartment' : sel.type === 'imported-model' ? 'deployed_code' : sel.type === 'ai-mesh' ? 'auto_awesome' : sel.type === 'human-scale' ? 'person' : 'view_in_ar'}</span>
+                  <input
+                    key={sel.id}
+                    defaultValue={sel.name}
+                    aria-label="Object name"
+                    onBlur={(event) => {
+                      const name = event.target.value.trim();
+                      if (name && name !== sel.name) updateObject(sel.id, { name });
+                      else event.target.value = sel.name;
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') event.currentTarget.blur();
+                      if (event.key === 'Escape') {
+                        event.currentTarget.value = sel.name;
+                        event.currentTarget.blur();
+                      }
+                    }}
+                    className="font-geist text-[13px] text-on-surface min-w-0 flex-1 bg-transparent border-b border-transparent hover:border-white/10 focus:border-primary/50 outline-none py-[2px]"
+                  />
+                  {sel.locked && <span className="icon text-[14px] text-amber-300/70" title="Locked">lock</span>}
                 </div>
 
                 {/* === MEASUREMENTS (always visible) === */}
@@ -498,6 +632,56 @@ export default function InspectorPanel() {
                           className="w-full accent-primary h-[4px] rounded-lg appearance-none bg-white/10"
                         />
                       </div>
+
+                      <div className="grid grid-cols-2 gap-[8px]">
+                        <label className="bg-black/20 border border-white/5 rounded px-[9px] py-[8px]">
+                          <span className="flex items-center justify-between mb-[7px] font-geist text-[10px] text-on-surface-variant">
+                            <span>Roughness</span>
+                            <span className="font-mono text-[9px] text-on-surface-variant/45">{(sel.material.roughness ?? 0.65).toFixed(2)}</span>
+                          </span>
+                          <input type="range" min="0" max="1" step="0.05" value={sel.material.roughness ?? 0.65} onChange={(event) => handleSurfaceProperty('roughness', Number(event.target.value))} className="w-full accent-primary h-[3px] appearance-none rounded bg-white/10" />
+                        </label>
+                        <label className="bg-black/20 border border-white/5 rounded px-[9px] py-[8px]">
+                          <span className="flex items-center justify-between mb-[7px] font-geist text-[10px] text-on-surface-variant">
+                            <span>Metal</span>
+                            <span className="font-mono text-[9px] text-on-surface-variant/45">{(sel.material.metalness ?? 0.05).toFixed(2)}</span>
+                          </span>
+                          <input type="range" min="0" max="1" step="0.05" value={sel.material.metalness ?? 0.05} onChange={(event) => handleSurfaceProperty('metalness', Number(event.target.value))} className="w-full accent-primary h-[3px] appearance-none rounded bg-white/10" />
+                        </label>
+                      </div>
+
+                      <input ref={textureInputRef} type="file" accept="image/png,image/jpeg,image/webp" onChange={handleTexture} className="hidden" />
+                      <div className="rounded-lg bg-black/20 border border-white/5 px-[10px] py-[9px]">
+                        <div className="flex items-center gap-[8px]">
+                          <span className="w-[28px] h-[28px] rounded-md border border-white/8 bg-surface-container flex items-center justify-center overflow-hidden shrink-0">
+                            {sel.material.textureUrl ? <img src={sel.material.textureUrl} alt="" className="w-full h-full object-cover" /> : <span className="icon text-[15px] text-on-surface-variant/35">texture</span>}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-geist text-[10px] text-on-surface">{sel.material.textureName ?? 'No texture map'}</span>
+                            <span className="block font-geist text-[9px] text-on-surface-variant/35">PNG · JPG · WebP</span>
+                          </span>
+                          {sel.material.textureUrl && <button type="button" onClick={removeTexture} className="icon text-[14px] text-error/60 hover:text-error focus-visible:outline-none" title="Remove texture">close</button>}
+                          <button type="button" onClick={() => textureInputRef.current?.click()} className="h-[28px] px-[8px] rounded-md bg-white/5 hover:bg-primary/10 font-geist text-[9px] text-on-surface-variant hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70 transition-colors">Choose</button>
+                        </div>
+                        {sel.material.textureUrl && (
+                          <label className="mt-[9px] flex items-center gap-[8px]">
+                            <span className="font-geist text-[9px] text-on-surface-variant/50">Tile</span>
+                            <input
+                              type="range"
+                              min="0.25"
+                              max="8"
+                              step="0.25"
+                              value={sel.material.textureRepeat?.[0] ?? 1}
+                              onChange={(event) => {
+                                const repeat = Number(event.target.value);
+                                updateObject(sel.id, { material: { ...sel.material, textureRepeat: [repeat, repeat] } });
+                              }}
+                              className="flex-1 accent-primary h-[3px] appearance-none rounded bg-white/10"
+                            />
+                            <span className="w-[28px] text-right font-mono text-[9px] text-on-surface-variant/45">{(sel.material.textureRepeat?.[0] ?? 1).toFixed(1)}×</span>
+                          </label>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -561,7 +745,32 @@ export default function InspectorPanel() {
           <span>Objects</span>
           <span className="text-on-surface-variant/60 font-mono">{objects.length}</span>
         </div>
+        </>}
       </div>
-    </motion.div>
+      </motion.aside>
+      )}
+      </AnimatePresence>
+
+      <AnimatePresence initial={false}>
+        {!workspacePanelOpen && (
+          <motion.button
+            key="workspace-panel-restore"
+            type="button"
+            initial={{ opacity: 0, x: 24 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: 24 }}
+            transition={{ duration: shouldReduceMotion ? 0 : 0.25, ease: [0.16, 1, 0.3, 1] }}
+            onClick={() => setWorkspacePanelOpen(true)}
+            className="pointer-events-auto absolute right-0 top-[88px] z-20 w-[36px] h-[92px] rounded-l-xl bg-surface/90 backdrop-blur-xl border border-r-0 border-white/10 shadow-[-8px_6px_24px_rgba(0,0,0,0.24)] flex flex-col items-center justify-center gap-[7px] text-on-surface-variant/60 hover:text-primary hover:bg-surface-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70 max-[900px]:right-[8px] max-[900px]:top-auto max-[900px]:bottom-[82px] max-[900px]:w-[40px] max-[900px]:h-[40px] max-[900px]:rounded-xl max-[900px]:border"
+            aria-label="Show Workspace panel"
+            aria-expanded="false"
+            title="Show Workspace panel"
+          >
+            <span className="icon text-[18px]">right_panel_open</span>
+            <span className="font-geist text-[8px] uppercase tracking-[0.12em] [writing-mode:vertical-rl] max-[900px]:hidden">Workspace</span>
+          </motion.button>
+        )}
+      </AnimatePresence>
+    </>
   );
 }

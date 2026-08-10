@@ -1,5 +1,7 @@
 import { useEffect } from 'react';
 import { useSceneStore } from '../../store/useSceneStore';
+import { useUIStore } from '../../store/useUIStore';
+import { computeSceneBounds } from '../../utils/spatialEngine';
 
 /**
  * Global keyboard shortcut handler for the scene.
@@ -14,6 +16,8 @@ export default function KeyboardShortcuts() {
   const undo = useSceneStore((s) => s.undo);
   const redo = useSceneStore((s) => s.redo);
   const selectAll = useSceneStore((s) => s.selectAll);
+  const requestSceneFocus = useUIStore((s) => s.requestSceneFocus);
+  const toggleWorkspacePanel = useUIStore((s) => s.toggleWorkspacePanel);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -30,6 +34,20 @@ export default function KeyboardShortcuts() {
       const ctrl = e.ctrlKey || e.metaKey;
       const state = useSceneStore.getState();
       const selectedIds = state.selectedObjectIds;
+      const key = e.key.toLowerCase();
+
+      // The focused canvas owns editor fly-navigation keys. This prevents S/Q/E from also
+      // changing transform tools or rotating objects during a camera move.
+      if (!ctrl && useUIStore.getState().cameraNavigationActive && ['w', 'a', 's', 'd', 'q', 'e'].includes(key)) {
+        return;
+      }
+
+      // Ctrl+\ — Toggle the right Workspace dock
+      if (ctrl && e.key === '\\') {
+        e.preventDefault();
+        toggleWorkspacePanel();
+        return;
+      }
 
       // Ctrl+A — Select All
       if (ctrl && e.key.toLowerCase() === 'a') {
@@ -81,6 +99,28 @@ export default function KeyboardShortcuts() {
         return;
       }
 
+      // F — Frame the current selection in the viewport
+      if (!ctrl && key === 'f' && selectedIds.length > 0) {
+        e.preventDefault();
+        const selected = state.objects.filter((object) => selectedIds.includes(object.id));
+        const bounds = computeSceneBounds(selected);
+        if (bounds) {
+          requestSceneFocus(
+            [bounds.centerX, bounds.centerY, bounds.centerZ],
+            Math.max(bounds.width, bounds.height, bounds.depth, 8),
+          );
+        }
+        return;
+      }
+
+      // Ctrl+L — Toggle world/local transform axes
+      if (ctrl && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        const ui = useUIStore.getState();
+        ui.setTransformSpace(ui.transformSpace === 'world' ? 'local' : 'world');
+        return;
+      }
+
       // Q / E — Instant 90° Rotation (Y-axis)
       if (e.key.toLowerCase() === 'q' || e.key.toLowerCase() === 'e') {
         if (selectedIds.length > 0 && !ctrl && !e.shiftKey) {
@@ -110,7 +150,7 @@ export default function KeyboardShortcuts() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [deleteSelected, copySelected, pasteObjects, duplicateSelected, setToolMode, selectAll]);
+  }, [copySelected, deleteSelected, duplicateSelected, pasteObjects, redo, requestSceneFocus, selectAll, setToolMode, toggleWorkspacePanel, undo]);
 
   return null; // This is a headless component
 }

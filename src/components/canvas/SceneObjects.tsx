@@ -8,6 +8,7 @@ import { useUIStore } from '../../store/useUIStore';
 import { ProceduralObjectRenderer } from './ProceduralObjectRenderer';
 import ModelRenderer from './ModelRenderer';
 import HumanScaleFigure from './HumanScaleFigure';
+import PrimitivePartRenderer from './PrimitivePartRenderer';
 import { computeBoundingBox, boxesOverlap2D } from '../../utils/spatialEngine';
 
 const ObjectTransformControls = ({ 
@@ -28,6 +29,7 @@ const ObjectTransformControls = ({
   const transformRef = useRef<any>(null);
 
   const snapSettings = useUIStore((s) => s.snapSettings);
+  const transformSpace = useUIStore((s) => s.transformSpace);
 
   // Store initial transforms when dragging starts
   const initialPrimary = useRef<{ pos: THREE.Vector3; rot: THREE.Euler; scl: THREE.Vector3 } | null>(null);
@@ -83,6 +85,14 @@ const ObjectTransformControls = ({
             height: newScale[1],
             depth: newScale[2],
           };
+        } else if (obj && obj.type === 'part') {
+          updates.dimensions = {
+            width: obj.dimensions.width * newScale[0],
+            height: obj.dimensions.height * newScale[1],
+            depth: obj.dimensions.depth * newScale[2],
+          };
+          updates.scale = [1, 1, 1];
+          objectRef.scale.set(1, 1, 1);
         } else if (obj && (obj.type === 'terrain' || obj.type === 'osm-building')) {
           updates.dimensions = {
             width: obj.dimensions.width * newScale[0],
@@ -111,6 +121,14 @@ const ObjectTransformControls = ({
             const sibObj = useSceneStore.getState().objects.find(o => o.id === id);
             if (sibObj && sibObj.type === 'building') {
               sibUpdates.dimensions = { width: sibScale[0], height: sibScale[1], depth: sibScale[2] };
+            } else if (sibObj && sibObj.type === 'part') {
+              sibUpdates.dimensions = {
+                width: sibObj.dimensions.width * sibScale[0],
+                height: sibObj.dimensions.height * sibScale[1],
+                depth: sibObj.dimensions.depth * sibScale[2],
+              };
+              sibUpdates.scale = [1, 1, 1];
+              mesh.scale.set(1, 1, 1);
             } else if (sibObj && (sibObj.type === 'terrain' || sibObj.type === 'osm-building')) {
               sibUpdates.dimensions = {
                 width: sibObj.dimensions.width * sibScale[0],
@@ -183,7 +201,7 @@ const ObjectTransformControls = ({
       controls.removeEventListener('dragging-changed', onDraggingChanged);
       controls.removeEventListener('change', onChange);
     };
-  }, [objectId, objectRef, toolMode, updateObject, setTransformDelta, allSelectedIds, meshMapRef]);
+  }, [objectId, objectRef, toolMode, updateObject, setTransformDelta, allSelectedIds, meshMapRef, transformSpace]);
 
   if (!objectRef || !['move', 'rotate', 'scale'].includes(toolMode)) return null;
 
@@ -192,6 +210,7 @@ const ObjectTransformControls = ({
       ref={transformRef}
       object={objectRef}
       mode={toolMode === 'move' ? 'translate' : toolMode as any}
+      space={transformSpace}
       translationSnap={snapSettings.enabled ? snapSettings.translate : null}
       rotationSnap={snapSettings.enabled ? snapSettings.rotate * Math.PI / 180 : null}
       scaleSnap={snapSettings.enabled ? snapSettings.scale : null}
@@ -289,6 +308,7 @@ function OSMBuildingMesh({ object, isSelected, objRef }: OSMBuildingMeshProps & 
   return (
     <mesh
       ref={objRef}
+      userData={{ sceneObjectId: object.id }}
       geometry={geometry}
       position={object.position}
       rotation={object.rotation}
@@ -309,7 +329,7 @@ function OSMBuildingMesh({ object, isSelected, objRef }: OSMBuildingMeshProps & 
         side={THREE.DoubleSide}
       />
       {isSelected && (
-        <lineSegments>
+        <lineSegments userData={{ exportIgnore: true }}>
           <edgesGeometry args={[geometry]} />
           <lineBasicMaterial color="#adc6ff" linewidth={1} />
         </lineSegments>
@@ -346,8 +366,32 @@ function InteractiveProceduralMesh({ object, isSelected, objRef }: PlaceholderMe
   };
 
   return (
-    <group onClick={handleClick} onContextMenu={handleContextMenu}>
+    <group userData={{ sceneObjectId: object.id }} onClick={handleClick} onContextMenu={handleContextMenu}>
       <ProceduralObjectRenderer object={object} isSelected={isSelected} objRef={objRef} isFallback={true} />
+    </group>
+  );
+}
+
+function InteractivePartMesh({ object, isSelected, objRef }: PlaceholderMeshProps & { objRef?: (node: THREE.Object3D | null) => void }) {
+  const selectObject = useSceneStore((s) => s.selectObject);
+  const toggleSelection = useSceneStore((s) => s.toggleSelection);
+  const openContextMenu = useSceneStore((s) => s.openContextMenu);
+
+  const handleClick = (event: ThreeEvent<MouseEvent>) => {
+    event.stopPropagation();
+    if (event.shiftKey) toggleSelection(object.id);
+    else selectObject(object.id);
+  };
+
+  const handleContextMenu = (event: ThreeEvent<MouseEvent>) => {
+    event.stopPropagation();
+    const nativeEvent = event.nativeEvent || (event as unknown as { originalEvent: MouseEvent }).originalEvent;
+    if (nativeEvent) openContextMenu(nativeEvent.clientX, nativeEvent.clientY, object.id);
+  };
+
+  return (
+    <group userData={{ sceneObjectId: object.id }} onClick={handleClick} onContextMenu={handleContextMenu}>
+      <PrimitivePartRenderer object={object} isSelected={isSelected} objRef={objRef} />
     </group>
   );
 }
@@ -392,7 +436,7 @@ function TerrainMesh({ object, isSelected, objRef }: TerrainMeshProps & { objRef
   }, [object.footprint, object.dimensions.width, object.dimensions.depth]);
 
   return (
-    <group ref={objRef} position={object.position} rotation={object.rotation} scale={object.scale}>
+    <group ref={objRef} userData={{ sceneObjectId: object.id }} position={object.position} rotation={object.rotation} scale={object.scale}>
       {/* Main terrain surface */}
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
@@ -554,6 +598,7 @@ export default function SceneObjects() {
 
   return (
     <group
+      name="JazaWorkspace"
       onPointerMissed={() => {
         selectObject(null);
         closeContextMenu();
@@ -565,6 +610,15 @@ export default function SceneObjects() {
         const objRef = makeObjRef(obj.id);
 
         switch (obj.type) {
+          case 'part':
+            return (
+              <InteractivePartMesh
+                key={obj.id}
+                object={obj}
+                isSelected={isSelected}
+                objRef={objRef}
+              />
+            );
           case 'terrain':
             return (
               <TerrainMesh
@@ -584,6 +638,7 @@ export default function SceneObjects() {
               />
             );
           case 'ai-mesh':
+          case 'imported-model':
             if (obj.modelUrl) {
               return (
                 <ModelRenderer

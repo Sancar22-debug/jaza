@@ -155,6 +155,7 @@ export default function TopBar() {
   const addObject = useSceneStore((s) => s.addObject);
   const clearScene = useSceneStore((s) => s.clearScene);
   const requestSceneFocus = useUIStore((s) => s.requestSceneFocus);
+  const workspacePanelOpen = useUIStore((s) => s.workspacePanelOpen);
 
   const handleImportArea = useCallback(async (bounds: any, mapFootprints?: any[][]) => {
     setShowMapModal(false);
@@ -295,20 +296,20 @@ export default function TopBar() {
       initial={{ opacity: 0, y: -20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1], delay: 0.1 }}
-      className="pointer-events-auto absolute top-[24px] left-0 right-0 z-20 flex justify-center px-[80px]"
+      className={`pointer-events-auto absolute top-[24px] left-0 right-0 z-20 flex justify-center px-[80px] transition-[right] duration-300 ease-jaza ${workspacePanelOpen ? 'min-[901px]:right-[300px]' : 'min-[901px]:right-0'} max-[900px]:top-[14px] max-[900px]:left-[72px] max-[900px]:right-[8px] max-[900px]:px-0`}
     >
       <div className="flex flex-col items-center relative">
-        <div className="glass rounded-full flex items-center px-[16px] py-[8px] transition-all duration-300">
+        <div className="glass rounded-full flex items-center px-[16px] py-[8px] transition-all duration-300 max-[900px]:w-full max-[900px]:justify-center max-[900px]:px-[8px] max-[900px]:py-[5px]">
           <button
             onClick={() => setShowMapModal(true)}
             disabled={isLoading}
             className="flex items-center gap-[8px] text-on-surface font-geist text-[14px] px-[12px] py-[6px] rounded-lg hover:bg-white/10 transition-colors disabled:opacity-50"
           >
             <span className="icon text-primary text-[20px]">public</span>
-            <span>Select Import Area on Map</span>
+            <span className="max-[900px]:hidden">Select Import Area on Map</span>
           </button>
           
-          <div className="w-px h-[24px] bg-white/10 mx-[10px]" />
+          <div className="w-px h-[24px] bg-white/10 mx-[10px] max-[900px]:mx-[5px]" />
 
           {/* Add Human Scale Reference */}
           <button
@@ -331,7 +332,7 @@ export default function TopBar() {
             className="bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 font-geist text-[12px] font-medium tracking-wide px-[14px] py-[7px] rounded-full transition-all duration-300 flex items-center gap-[6px] whitespace-nowrap"
           >
             <span className="icon text-[16px]">person</span>
-            Human
+            <span className="max-[900px]:hidden">Human</span>
           </button>
 
           <button
@@ -340,7 +341,7 @@ export default function TopBar() {
             className="bg-primary/10 hover:bg-primary/20 text-primary font-geist text-[12px] font-medium tracking-wide px-[14px] py-[7px] rounded-full transition-all duration-300 flex items-center gap-[6px] whitespace-nowrap"
           >
             <span className="icon text-[16px]">add_box</span>
-            Create
+            <span className="max-[900px]:hidden">Create</span>
           </button>
         </div>
 

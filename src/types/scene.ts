@@ -1,7 +1,20 @@
+export type PrimitiveShape = 'block' | 'sphere' | 'cylinder' | 'wedge';
+
+export interface SceneMaterial {
+  name: string;
+  color: string;
+  opacity?: number;
+  roughness?: number;
+  metalness?: number;
+  textureUrl?: string;
+  textureName?: string;
+  textureRepeat?: [number, number];
+}
+
 export interface SceneObject {
   id: string;
   name: string;
-  type: 'building' | 'ai-mesh' | 'osm-building' | 'terrain' | 'human-scale';
+  type: 'building' | 'part' | 'imported-model' | 'ai-mesh' | 'osm-building' | 'terrain' | 'human-scale';
   position: [number, number, number];
   rotation: [number, number, number];
   scale: [number, number, number];
@@ -11,11 +24,7 @@ export interface SceneObject {
     depth: number;
   };
   modelUrl?: string;
-  material: {
-    name: string;
-    color: string;
-    opacity?: number;
-  };
+  material: SceneMaterial;
   footprint?: [number, number][];
   visible: boolean;
   locked?: boolean; // Prevent accidental deletion of terrain
@@ -68,6 +77,18 @@ export type AIArchitectMode =
 export interface EnvironmentalSettings {
   timeOfDay: string;
   lightingVibe: string;
+}
+
+export interface SceneEnvironmentSettings {
+  hdriUrl: string | null;
+  hdriName: string | null;
+  showHdriBackground: boolean;
+  environmentIntensity: number;
+  exposure: number;
+  sunIntensity: number;
+  ambientIntensity: number;
+  fogDensity: number;
+  backgroundColor: string;
 }
 
 export interface AIArchitectContext {

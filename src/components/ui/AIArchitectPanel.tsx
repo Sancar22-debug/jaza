@@ -1,735 +1,627 @@
-import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { useAIChatStore, generateImgId } from '../../store/useAIChatStore';
+import { useAIChatStore } from '../../store/useAIChatStore';
 import { useSceneStore } from '../../store/useSceneStore';
-import { useUIStore } from '../../store/useUIStore';
-import {
-  designWithAI,
-  designWithImage,
-  buildResponseMessage,
-  checkServer,
-  createSceneObjectFromGeneratedElement,
-  type QueueUpdate,
-} from '../../services/aiArchitectService';
-import type { GeneratedElement } from '../../services/aiArchitectService';
-import { analyzeSceneHealth, type SceneHealthReport } from '../../services/aiModificationEngine';
-import type { GenerationTask } from '../../types/scene';
-import { computeSceneBounds } from '../../utils/spatialEngine';
 
-/** Image thumbnail */
-function ImageThumb({ src, onRemove }: { src: string; onRemove?: () => void }) {
-  return (
-    <div className="relative group w-[56px] h-[56px] rounded-lg overflow-hidden border border-white/10 shrink-0">
-      <img src={src} alt="ref" className="w-full h-full object-cover" />
-      {onRemove && (
-        <button
-          onClick={onRemove}
-          className="absolute top-0 right-0 w-[18px] h-[18px] bg-red-500/80 rounded-bl-lg flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-        >
-          <span className="icon text-[12px] text-white">close</span>
-        </button>
-      )}
-    </div>
-  );
+// ── Constants ──────────────────────────────────────────────────────────────
+
+const API_BASE = 'http://localhost:8100';
+
+const QUICK_PROMPTS = [
+  'Modern black metal fence',
+  'Wooden garden fence',
+  'Stone boundary wall',
+  'Ornate iron gate',
+];
+
+type PipelineState =
+  | 'idle'
+  | 'parsing'
+  | 'generating_concepts'
+  | 'awaiting_selection'
+  | 'analyzing'
+  | 'collecting_params'
+  | 'generating_3d'
+  | 'cleaning_mesh'
+  | 'placing'
+  | 'done'
+  | 'error';
+
+interface ConceptImage {
+  id: string;
+  image_path: string;
+  prompt: string;
+  index: number;
+  iteration: number;
 }
 
-/** Chat message bubble */
-function ChatBubble({ message }: { message: import('../../types/scene').ChatMessage }) {
-  const isUser = message.role === 'user';
-  const isPending = message.status === 'pending';
-  const isStreaming = message.status === 'streaming';
-
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 8, scale: 0.97 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-      className={`flex ${isUser ? 'justify-end' : 'justify-start'} mb-[10px]`}
-    >
-      <div
-        className={`max-w-[85%] rounded-2xl px-[14px] py-[10px] text-[13px] font-geist leading-relaxed ${
-          isUser
-            ? 'bg-primary/15 text-on-surface border border-primary/20 rounded-br-md'
-            : 'bg-white/5 text-on-surface border border-white/5 rounded-bl-md'
-        }`}
-      >
-        {/* Reference images */}
-        {message.images && message.images.length > 0 && (
-          <div className="flex gap-[6px] mb-[8px] flex-wrap">
-            {message.images.map((img) => (
-              <ImageThumb key={img.id} src={img.dataUrl} />
-            ))}
-          </div>
-        )}
-
-        {/* Message content */}
-        {isPending ? (
-          <div className="flex items-center gap-[8px]">
-            <div className="flex gap-[4px]">
-              <span className="w-[6px] h-[6px] rounded-full bg-primary/60 animate-bounce" style={{ animationDelay: '0ms' }} />
-              <span className="w-[6px] h-[6px] rounded-full bg-primary/60 animate-bounce" style={{ animationDelay: '150ms' }} />
-              <span className="w-[6px] h-[6px] rounded-full bg-primary/60 animate-bounce" style={{ animationDelay: '300ms' }} />
-            </div>
-            <span className="text-on-surface-variant/50 text-[11px]">AI is analyzing scene...</span>
-          </div>
-        ) : isStreaming ? (
-          <div className="whitespace-pre-wrap">
-            {message.content}
-            <span className="inline-block w-[2px] h-[14px] bg-primary/60 ml-[2px] align-middle animate-pulse" />
-          </div>
-        ) : (
-          <div className="whitespace-pre-wrap">{message.content}</div>
-        )}
-
-        {/* Generated objects badge */}
-        {message.generatedObjectIds && message.generatedObjectIds.length > 0 && (
-          <div className="mt-[6px] flex items-center gap-[4px] text-[10px] text-primary/70">
-            <span className="icon text-[14px]">view_in_ar</span>
-            {message.generatedObjectIds.length} element(s) added to scene
-          </div>
-        )}
-
-        {/* Timestamp */}
-        <div className={`text-[9px] mt-[4px] ${isUser ? 'text-primary/40' : 'text-on-surface-variant/30'}`}>
-          {new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-        </div>
-      </div>
-    </motion.div>
-  );
+interface PipelineResponse {
+  session_id: string;
+  state: PipelineState;
+  message: string;
+  concepts?: ConceptImage[];
+  questions?: string[];
+  asset?: Record<string, unknown>;
+  placement?: Record<string, unknown>;
+  error?: string | null;
 }
 
-/** Server status indicator */
-function ServerStatus({ connected, aiBrain }: { connected: boolean; aiBrain: boolean }) {
-  if (!connected) {
-    return (
-      <div className="flex items-center gap-[6px] px-[10px] py-[4px] rounded-lg bg-red-500/10 border border-red-500/20">
-        <div className="w-[6px] h-[6px] rounded-full bg-red-500" />
-        <span className="text-[10px] text-red-400 font-geist">Server offline</span>
-      </div>
-    );
-  }
-  return (
-    <div className="flex items-center gap-[6px] px-[10px] py-[4px] rounded-lg bg-emerald-500/10 border border-emerald-500/20">
-      <div className={`w-[6px] h-[6px] rounded-full ${aiBrain ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
-      <span className="text-[10px] text-emerald-400 font-geist">
-        {aiBrain ? 'AI Brain Active' : 'Generators Only'}
-      </span>
-    </div>
-  );
-}
+// ── Utility ────────────────────────────────────────────────────────────────
 
-/** Generation queue visualization */
-function GenerationQueuePanel() {
-  const queue = useAIChatStore((s) => s.generationQueue);
-  const clearQueue = useAIChatStore((s) => s.clearGenerationQueue);
+const stateLabels: Record<PipelineState, string> = {
+  idle: '',
+  parsing: 'Understanding your request…',
+  generating_concepts: 'Generating concepts…',
+  awaiting_selection: 'Pick your favorite',
+  analyzing: 'Analyzing design…',
+  collecting_params: 'Need a few details',
+  generating_3d: 'Building 3D model…',
+  cleaning_mesh: 'Cleaning mesh…',
+  placing: 'Placing in scene…',
+  done: 'Done',
+  error: 'Something went wrong',
+};
 
-  if (queue.overallStatus === 'idle' || queue.tasks.length === 0) return null;
-
-  const statusColors: Record<string, string> = {
-    queued: 'bg-white/10',
-    'analyzing-scene': 'bg-primary/20',
-    'generating-assets': 'bg-amber-500/20',
-    'validating-placements': 'bg-sky-500/20',
-    'auto-repairing': 'bg-orange-500/20',
-    complete: 'bg-emerald-500/20',
-    failed: 'bg-red-500/20',
+function stateIcon(s: PipelineState): string {
+  const map: Record<PipelineState, string> = {
+    idle: 'auto_awesome',
+    parsing: 'psychology',
+    generating_concepts: 'palette',
+    awaiting_selection: 'touch_app',
+    analyzing: 'search',
+    collecting_params: 'tune',
+    generating_3d: 'view_in_ar',
+    cleaning_mesh: 'auto_fix_high',
+    placing: 'place_item',
+    done: 'check_circle',
+    error: 'error',
   };
+  return map[s] || 'auto_awesome';
+}
 
-  const statusIcons: Record<string, string> = {
-    queued: 'schedule',
-    'analyzing-scene': 'psychology',
-    'generating-assets': 'token',
-    'validating-placements': 'rule',
-    'auto-repairing': 'build',
-    complete: 'check_circle',
-    failed: 'error',
-  };
+// ── Concept Gallery ────────────────────────────────────────────────────────
+
+function ConceptGallery({
+  concepts,
+  onSelect,
+  onRefine,
+  disabled,
+}: {
+  concepts: ConceptImage[];
+  onSelect: (id: string) => void;
+  onRefine: (text: string) => void;
+  disabled: boolean;
+}) {
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [refineText, setRefineText] = useState('');
 
   return (
-    <motion.div
-      initial={{ opacity: 0, height: 0 }}
-      animate={{ opacity: 1, height: 'auto' }}
-      exit={{ opacity: 0, height: 0 }}
-      className="px-[14px] py-[8px] border-t border-white/5 shrink-0 overflow-hidden"
-    >
-      <div className="flex items-center justify-between mb-[6px]">
-        <span className="text-[10px] text-on-surface-variant/60 font-geist font-medium uppercase tracking-wider">
-          Generation Queue
-        </span>
-        <div className="flex items-center gap-[6px]">
-          <span className="text-[10px] text-emerald-400/70">{queue.completedTasks}/{queue.totalTasks}</span>
-          {queue.overallStatus === 'complete' && (
-            <button onClick={clearQueue} className="text-[10px] text-on-surface-variant/40 hover:text-on-surface-variant">
-              Clear
-            </button>
-          )}
-        </div>
-      </div>
-      <div className="space-y-[4px] max-h-[120px] overflow-y-auto">
-        {queue.tasks.map((task) => (
-          <div
-            key={task.id}
-            className={`flex items-center gap-[8px] px-[10px] py-[5px] rounded-lg text-[11px] font-geist ${
-              statusColors[task.status] || 'bg-white/5'
-            } ${queue.activeTaskId === task.id ? 'ring-1 ring-primary/30' : ''}`}
+    <div className="space-y-3">
+      <div className="grid grid-cols-2 gap-2">
+        {concepts.map((c, i) => (
+          <motion.button
+            key={c.id}
+            initial={{ opacity: 0, scale: 0.92 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ delay: i * 0.08, duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+            onMouseEnter={() => setHoveredIdx(i)}
+            onMouseLeave={() => setHoveredIdx(null)}
+            onClick={() => !disabled && onSelect(c.id)}
+            disabled={disabled}
+            className={`
+              relative aspect-square rounded-xl overflow-hidden border transition-all duration-300
+              ${hoveredIdx === i
+                ? 'border-primary/50 shadow-[0_0_20px_rgba(173,198,255,0.15)] scale-[1.02]'
+                : 'border-white/8 hover:border-white/20'
+              }
+              ${disabled ? 'opacity-40 cursor-wait' : 'cursor-pointer'}
+            `}
           >
-            <span className="icon text-[14px] text-on-surface-variant/70">
-              {statusIcons[task.status] || 'token'}
-            </span>
-            <span className="flex-1 truncate text-on-surface/80">{task.name}</span>
-            {task.progressMessage && (
-              <span className="text-[9px] text-on-surface-variant/50 shrink-0">{task.progressMessage}</span>
-            )}
-            {task.status === 'complete' && (
-              <span className="icon text-emerald-400 text-[14px]">check</span>
-            )}
-            {task.status === 'failed' && (
-              <span className="icon text-red-400 text-[14px]">error</span>
-            )}
-          </div>
-        ))}
-      </div>
-      {/* Overall progress bar */}
-      <div className="mt-[6px] h-[3px] bg-white/5 rounded-full overflow-hidden">
-        <motion.div
-          className="h-full bg-gradient-to-r from-primary/60 to-emerald-400/60"
-          initial={{ width: 0 }}
-          animate={{ width: `${queue.totalTasks > 0 ? (queue.completedTasks / queue.totalTasks) * 100 : 0}%` }}
-          transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-        />
-      </div>
-    </motion.div>
-  );
-}
-
-/** Placement preview commit/reject controls */
-function PreviewControls() {
-  const preview = useAIChatStore((s) => s.placementPreview);
-  const commitPreview = useAIChatStore((s) => s.commitPlacementPreview);
-  const rejectPreview = useAIChatStore((s) => s.rejectPlacementPreview);
-  const addObject = useSceneStore((s) => s.addObject);
-
-  if (!preview || preview.state === 'hidden' || preview.state === 'rejected' || preview.state === 'committed') return null;
-
-  const validCount = preview.elements.filter((el) => el.valid).length;
-  const invalidCount = preview.elements.filter((el) => !el.valid).length;
-
-  const handleCommit = () => {
-    // Add all valid elements to the scene
-    for (const el of preview.elements) {
-      if (!el.valid) continue;
-      const sceneObj = createSceneObjectFromGeneratedElement({
-        id: el.id,
-        name: el.name,
-        type: el.type,
-        position: el.position,
-        rotation: el.rotation,
-        scale: el.scale,
-        dimensions: el.dimensions,
-        material: el.material,
-        visible: true,
-        modelUrl: el.modelUrl,
-      });
-      addObject(sceneObj);
-    }
-    commitPreview();
-  };
-
-  const handleReject = () => {
-    rejectPreview();
-  };
-
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: 8 }}
-      className="px-[14px] py-[10px] border-t border-white/5 shrink-0 bg-gradient-to-b from-white/3 to-transparent"
-    >
-      <div className="flex items-center justify-between mb-[8px]">
-        <span className="text-[11px] font-geist font-medium text-on-surface/80">
-          Placement Preview
-        </span>
-        <div className="flex items-center gap-[8px]">
-          {invalidCount > 0 && (
-            <span className="text-[10px] text-red-400/80">{invalidCount} invalid</span>
-          )}
-          <span className="text-[10px] text-emerald-400/80">{validCount} valid</span>
-        </div>
-      </div>
-      <p className="text-[10px] text-on-surface-variant/50 mb-[10px] leading-relaxed">
-        {preview.designIntent}
-      </p>
-      <div className="flex gap-[8px]">
-        <button
-          onClick={handleCommit}
-          className="flex-1 py-[6px] px-[12px] rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/20 text-emerald-300 text-[11px] font-geist font-medium transition-all flex items-center justify-center gap-[6px]"
-        >
-          <span className="icon text-[14px]">check</span>
-          Commit {validCount} Valid
-          <span className="hidden sm:inline font-geist text-[9px] text-emerald-300/50 bg-emerald-500/10 px-[4px] py-[1px] rounded">Enter</span>
-        </button>
-        <button
-          onClick={handleReject}
-          className="py-[6px] px-[12px] rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 text-red-300 text-[11px] font-geist font-medium transition-all flex items-center gap-[6px]"
-        >
-          <span className="icon text-[14px]">close</span>
-          Reject
-          <span className="hidden sm:inline font-geist text-[9px] text-red-300/50 bg-red-500/10 px-[4px] py-[1px] rounded">Esc</span>
-        </button>
-      </div>
-    </motion.div>
-  );
-}
-
-/** Scene health report panel */
-function SceneHealthPanel({ report }: { report: SceneHealthReport }) {
-  const healthColors: Record<string, string> = {
-    excellent: 'text-emerald-400',
-    good: 'text-sky-400',
-    fair: 'text-amber-400',
-    poor: 'text-orange-400',
-    critical: 'text-red-400',
-  };
-  const healthBg: Record<string, string> = {
-    excellent: 'bg-emerald-500/10 border-emerald-500/20',
-    good: 'bg-sky-500/10 border-sky-500/20',
-    fair: 'bg-amber-500/10 border-amber-500/20',
-    poor: 'bg-orange-500/10 border-orange-500/20',
-    critical: 'bg-red-500/10 border-red-500/20',
-  };
-
-  const metrics = [
-    { label: 'Overlaps', value: report.overlapCount, warning: report.overlapCount > 0 },
-    { label: 'Outside terrain', value: report.objectsOutsideTerrain, warning: report.objectsOutsideTerrain > 0 },
-    { label: 'Cramped pairs', value: report.crampedPairs, warning: report.crampedPairs > 0 },
-    { label: 'Unrealistic scale', value: report.unrealisticScaleCount, warning: report.unrealisticScaleCount > 0 },
-    { label: 'Edge violations', value: report.edgeViolationCount, warning: report.edgeViolationCount > 0 },
-    { label: 'Dead zones', value: report.deadZoneCount, warning: report.deadZoneCount > 2 },
-    { label: 'Clutter clusters', value: report.clutterClusterCount, warning: report.clutterClusterCount > 2 },
-    { label: 'Visual balance', value: `${Math.round(report.visualBalanceScore * 100)}%`, warning: report.visualBalanceScore < 0.4 },
-  ];
-
-  return (
-    <motion.div
-      initial={{ opacity: 0, height: 0 }}
-      animate={{ opacity: 1, height: 'auto' }}
-      exit={{ opacity: 0, height: 0 }}
-      className="px-[14px] py-[8px] border-t border-white/5 shrink-0 overflow-hidden"
-    >
-      <div className={`rounded-lg border p-[10px] ${healthBg[report.overallHealth] || 'bg-white/5 border-white/10'}`}>
-        <div className="flex items-center justify-between mb-[8px]">
-          <span className="text-[10px] text-on-surface-variant/60 font-geist font-medium uppercase tracking-wider">
-            Scene Health
-          </span>
-          <span className={`text-[11px] font-geist font-semibold ${healthColors[report.overallHealth] || 'text-on-surface-variant'}`}>
-            {report.overallHealth.charAt(0).toUpperCase() + report.overallHealth.slice(1)}
-          </span>
-        </div>
-        <div className="grid grid-cols-2 gap-[6px]">
-          {metrics.map((m) => (
-            <div key={m.label} className="flex items-center justify-between">
-              <span className="text-[10px] text-on-surface-variant/60 font-geist">{m.label}</span>
-              <span className={`text-[10px] font-mono font-medium ${m.warning ? 'text-red-400/80' : 'text-on-surface/70'}`}>
-                {m.value}
+            <img
+              src={`${API_BASE}${c.image_path}`}
+              alt={`Concept ${i + 1}`}
+              className="w-full h-full object-cover"
+              loading="lazy"
+            />
+            {/* Hover overlay */}
+            <div className={`
+              absolute inset-0 flex items-center justify-center bg-black/50 transition-opacity duration-200
+              ${hoveredIdx === i ? 'opacity-100' : 'opacity-0'}
+            `}>
+              <span className="text-white/90 text-xs font-geist font-medium tracking-wide">
+                Select
               </span>
             </div>
-          ))}
-        </div>
+            {/* Number badge */}
+            <div className="absolute top-1.5 left-1.5 w-5 h-5 rounded-md bg-black/60 flex items-center justify-center">
+              <span className="text-[10px] text-white/70 font-geist font-medium">{i + 1}</span>
+            </div>
+          </motion.button>
+        ))}
       </div>
+      {/* Refine row */}
+      <div className="flex gap-2">
+        <input
+          type="text"
+          value={refineText}
+          onChange={(e) => setRefineText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && refineText.trim()) {
+              onRefine(refineText.trim());
+              setRefineText('');
+            }
+          }}
+          placeholder="Refine…  e.g. more luxury"
+          disabled={disabled}
+          className="flex-1 bg-white/4 border border-white/8 rounded-lg px-3 py-1.5 text-xs font-geist text-on-surface placeholder-on-surface-variant/30 outline-none focus:border-primary/30 transition-colors disabled:opacity-40"
+        />
+      </div>
+    </div>
+  );
+}
+
+// ── Parameter Form ─────────────────────────────────────────────────────────
+
+function ParamQuestions({
+  questions,
+  onSubmit,
+  disabled,
+}: {
+  questions: string[];
+  onSubmit: (answers: Record<string, string>) => void;
+  disabled: boolean;
+}) {
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+
+  return (
+    <div className="space-y-2.5">
+      {questions.map((q, i) => (
+        <div key={i}>
+          <label className="text-[11px] text-on-surface-variant/60 font-geist mb-1 block">{q}</label>
+          <input
+            type="text"
+            value={answers[`q${i}`] || ''}
+            onChange={(e) => setAnswers({ ...answers, [`q${i}`]: e.target.value })}
+            placeholder="Type answer…"
+            disabled={disabled}
+            className="w-full bg-white/4 border border-white/8 rounded-lg px-3 py-1.5 text-xs font-geist text-on-surface placeholder-on-surface-variant/30 outline-none focus:border-primary/30 transition-colors disabled:opacity-40"
+          />
+        </div>
+      ))}
+      <button
+        onClick={() => onSubmit(answers)}
+        disabled={disabled || Object.values(answers).every((v) => !v.trim())}
+        className="w-full py-2 rounded-lg bg-primary/10 hover:bg-primary/20 border border-primary/20 text-primary text-xs font-geist font-medium transition-all disabled:opacity-30"
+      >
+        Continue
+      </button>
+    </div>
+  );
+}
+
+// ── Pipeline Status Bar ────────────────────────────────────────────────────
+
+function StatusPill({ state }: { state: PipelineState }) {
+  if (state === 'idle') return null;
+
+  const isWorking = !['idle', 'done', 'error', 'awaiting_selection', 'collecting_params'].includes(state);
+  const isDone = state === 'done';
+  const isError = state === 'error';
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: -4 }}
+      animate={{ opacity: 1, y: 0 }}
+      className={`
+        flex items-center gap-2 px-3 py-1.5 rounded-lg text-[11px] font-geist
+        ${isDone ? 'bg-emerald-500/10 text-emerald-400' : ''}
+        ${isError ? 'bg-red-500/10 text-red-400' : ''}
+        ${isWorking ? 'bg-primary/8 text-primary/80' : ''}
+        ${!isWorking && !isDone && !isError ? 'bg-white/5 text-on-surface-variant/60' : ''}
+      `}
+    >
+      <span className={`icon text-[14px] ${isWorking ? 'animate-pulse' : ''}`}>
+        {stateIcon(state)}
+      </span>
+      <span>{stateLabels[state]}</span>
     </motion.div>
   );
 }
+
+// ── Main Panel ─────────────────────────────────────────────────────────────
 
 export default function AIArchitectPanel() {
   const isOpen = useAIChatStore((s) => s.isOpen);
-  const isMinimized = useAIChatStore((s) => s.isMinimized);
-  const messages = useAIChatStore((s) => s.messages);
-  const pendingImages = useAIChatStore((s) => s.pendingImages);
-  const isProcessing = useAIChatStore((s) => s.isProcessing);
-  const generationQueue = useAIChatStore((s) => s.generationQueue);
   const togglePanel = useAIChatStore((s) => s.togglePanel);
-  const setMinimized = useAIChatStore((s) => s.setMinimized);
-  const sendUserMessage = useAIChatStore((s) => s.sendUserMessage);
-  const createAssistantMessage = useAIChatStore((s) => s.createAssistantMessage);
-  const updateMessage = useAIChatStore((s) => s.updateMessage);
-  const addPendingImage = useAIChatStore((s) => s.addPendingImage);
-  const removePendingImage = useAIChatStore((s) => s.removePendingImage);
-  const setProcessing = useAIChatStore((s) => s.setProcessing);
-  const initGenerationQueue = useAIChatStore((s) => s.initGenerationQueue);
-  const updateTaskStatus = useAIChatStore((s) => s.updateTaskStatus);
-  const completeTask = useAIChatStore((s) => s.completeTask);
-  const failTask = useAIChatStore((s) => s.failTask);
-  const clearGenerationQueue = useAIChatStore((s) => s.clearGenerationQueue);
-  const setPlacementPreview = useAIChatStore((s) => s.setPlacementPreview);
-  const clearMessages = useAIChatStore((s) => s.clearMessages);
-
-  const objects = useSceneStore((s) => s.objects);
-  const addObject = useSceneStore((s) => s.addObject);
-  const selectObjects = useSceneStore((s) => s.selectObjects);
-  const requestSceneFocus = useUIStore((s) => s.requestSceneFocus);
 
   const [input, setInput] = useState('');
-  const [healthOpen, setHealthOpen] = useState(false);
-  const [serverStatus, setServerStatus] = useState<{ connected: boolean; aiBrain: boolean }>({
-    connected: false,
-    aiBrain: false,
-  });
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [pipelineState, setPipelineState] = useState<PipelineState>('idle');
+  const [concepts, setConcepts] = useState<ConceptImage[]>([]);
+  const [questions, setQuestions] = useState<string[]>([]);
+  const [statusMsg, setStatusMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [serverOnline, setServerOnline] = useState(false);
+  const [assetResult, setAssetResult] = useState<Record<string, unknown> | null>(null);
 
-  const terrain = objects.find((o) => o.type === 'terrain');
-  const healthReport = useMemo(() => analyzeSceneHealth(objects, terrain), [objects, terrain]);
+  const inputRef = useRef<HTMLInputElement>(null);
 
-  // Check server status periodically
+  // ── Server health ─────────────────────────────────────────────────────
   useEffect(() => {
     if (!isOpen) return;
     const check = async () => {
-      const health = await checkServer();
-      setServerStatus({
-        connected: health !== null,
-        aiBrain: health?.ai_brain ?? false,
-      });
+      try {
+        const r = await fetch(`${API_BASE}/api/v2/health`, { signal: AbortSignal.timeout(3000) });
+        setServerOnline(r.ok);
+      } catch {
+        setServerOnline(false);
+      }
     };
     check();
-    const interval = setInterval(check, 15000);
-    return () => clearInterval(interval);
+    const iv = setInterval(check, 12000);
+    return () => clearInterval(iv);
   }, [isOpen]);
 
-  // Auto-scroll to bottom
+  // ── Auto focus input ──────────────────────────────────────────────────
   useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    if (isOpen && pipelineState === 'idle') {
+      setTimeout(() => inputRef.current?.focus(), 300);
     }
-  }, [messages, generationQueue.tasks]);
+  }, [isOpen, pipelineState]);
 
-  const handleImageUpload = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files) return;
-    Array.from(files).forEach((file) => {
-      if (!file.type.startsWith('image/')) return;
-      const reader = new FileReader();
-      reader.onload = (ev) => {
-        addPendingImage({
-          id: generateImgId(),
-          dataUrl: ev.target?.result as string,
-          file,
+  // ── Handle pipeline response ──────────────────────────────────────────
+  const handleResponse = useCallback((data: PipelineResponse) => {
+    setSessionId(data.session_id);
+    setPipelineState(data.state);
+    setStatusMsg(data.message);
+    setErrorMsg(data.error || '');
+
+    if (data.state === 'awaiting_selection' && data.concepts) {
+      setConcepts(data.concepts);
+    }
+    if (data.state === 'collecting_params' && data.questions) {
+      setQuestions(data.questions);
+    }
+    if (data.state === 'done' && data.asset) {
+      setAssetResult(data.asset);
+      // Automatically add to scene
+      const store = useSceneStore.getState();
+
+      const pos = Array.isArray(data.placement?.position) ? data.placement.position : [0, 0, 0];
+      const scale = Array.isArray(data.placement?.scale) ? data.placement.scale : [1, 1, 1];
+      const rotation = Array.isArray(data.placement?.rotation) ? data.placement.rotation : [0, 0, 0];
+      const rawDimensions = data.asset.dimensions;
+      const dimensionRecord = rawDimensions && typeof rawDimensions === 'object'
+        ? rawDimensions as Record<string, unknown>
+        : null;
+      const dimensions = dimensionRecord
+        && typeof dimensionRecord.width === 'number'
+        && typeof dimensionRecord.height === 'number'
+        && typeof dimensionRecord.depth === 'number'
+        ? {
+            width: dimensionRecord.width,
+            height: dimensionRecord.height,
+            depth: dimensionRecord.depth,
+          }
+        : { width: 1, height: 1, depth: 1 };
+
+      // Only add if it's not already in the scene to avoid duplicates on re-renders
+      if (!store.objects.some(o => o.id === data.asset!.id)) {
+        store.addObject({
+          id: String(data.asset.id || `obj-${Date.now()}`),
+          name: String(data.asset.name || 'AI Asset'),
+          type: 'ai-mesh',
+          position: [pos[0], pos[1], pos[2]] as [number, number, number],
+          scale: [scale[0], scale[1], scale[2]] as [number, number, number],
+          rotation: [rotation[0], rotation[1], rotation[2]] as [number, number, number],
+          modelUrl: data.asset.model_url ? String(data.asset.model_url) : undefined,
+          material: {
+            name: 'AI Generated PBR',
+            color: data.asset.color ? String(data.asset.color) : '#ffffff',
+          },
+          dimensions,
+          visible: true,
+          locked: false,
+          metadata: {
+            category: data.asset.category,
+            style: data.asset.style,
+          },
         });
-      };
-      reader.readAsDataURL(file);
-    });
-    e.target.value = '';
-  }, [addPendingImage]);
-
-  const insertGeneratedSceneObjects = useCallback((elements: GeneratedElement[]) => {
-    const sceneObjects = elements.map((element) => createSceneObjectFromGeneratedElement(element));
-    // eslint-disable-next-line no-console
-    console.log('Converted SceneObjects:', sceneObjects);
-
-    for (const sceneObject of sceneObjects) {
-      addObject(sceneObject);
-    }
-
-    const insertedIds = sceneObjects.map((sceneObject) => sceneObject.id);
-    if (insertedIds.length > 0) {
-      selectObjects(insertedIds);
-      const bounds = computeSceneBounds(sceneObjects);
-      if (bounds) {
-        requestSceneFocus(
-          [bounds.centerX, bounds.centerY, bounds.centerZ],
-          Math.max(bounds.width, bounds.depth, bounds.height, 12)
-        );
       }
     }
+  }, []);
 
-    // eslint-disable-next-line no-console
-    console.log('Inserted objects:', insertedIds.length);
-
-    return insertedIds;
-  }, [addObject, requestSceneFocus, selectObjects]);
-
-
-
-  const handleSend = useCallback(async () => {
-    if ((!input.trim() && pendingImages.length === 0) || isProcessing) return;
-
-    const userText = input.trim();
-    const hasImages = pendingImages.length > 0;
-    const imageFiles = pendingImages.map((img) => img.file).filter(Boolean) as File[];
-
-    sendUserMessage(userText || '(reference image)');
-    setInput('');
-    setProcessing(true);
-    clearGenerationQueue();
-
-    // Initialize a single design task in the queue
-    const designTaskId = `design-${Date.now()}`;
-    initGenerationQueue([{
-      id: designTaskId,
-      name: hasImages ? 'Image-based Design' : userText.slice(0, 40),
-      type: 'design',
-      backend: hasImages ? 'image-to-3d' : 'hf3d',
-      status: 'queued',
-      prompt: userText,
-    }]);
-
-    const assistantId = createAssistantMessage();
-
-    const handleQueueUpdate = (update: QueueUpdate) => {
-      const phaseToStatus: Record<string, GenerationTask['status']> = {
-        connecting: 'analyzing-scene',
-        analyzing: 'analyzing-scene',
-        designing: 'generating-assets',
-        generating: 'generating-assets',
-        validating: 'validating-placements',
-        repairing: 'auto-repairing',
-        retrying: 'auto-repairing',
-        complete: 'complete',
-        error: 'failed',
-      };
-      updateTaskStatus(designTaskId, phaseToStatus[update.phase] || 'queued', {
-        progressMessage: update.message,
-      });
-      if (update.phase === 'complete') {
-        completeTask(designTaskId);
-      } else if (update.phase === 'error') {
-        failTask(designTaskId, update.message);
-      }
-    };
-
+  // ── API calls ─────────────────────────────────────────────────────────
+  const sendChat = useCallback(async (message: string) => {
+    setLoading(true);
+    setConcepts([]);
+    setQuestions([]);
+    setAssetResult(null);
+    setErrorMsg('');
+    setPipelineState('parsing');
     try {
-      let result;
-
-      if (hasImages && imageFiles.length > 0) {
-        updateMessage(assistantId, {
-          content: '🖼️ AI is analyzing your reference image and scene layout...',
-          status: 'streaming',
-        });
-        result = await designWithImage(
-          imageFiles[0],
-          userText,
-          objects,
-          (msg) => updateMessage(assistantId, { content: msg, status: 'streaming' }),
-          handleQueueUpdate
-        );
-      } else {
-        updateMessage(assistantId, {
-          content: '🧠 AI is analyzing your scene and designing...',
-          status: 'streaming',
-        });
-        result = await designWithAI(
-          userText,
-          objects,
-          (msg) => updateMessage(assistantId, { content: msg, status: 'streaming' }),
-          handleQueueUpdate
-        );
-      }
-
-      if (result.success && result.generated.length > 0) {
-        const insertedIds = insertGeneratedSceneObjects(result.generated);
-        setPlacementPreview(null);
-
-        // Environmental settings intentionally NOT applied — keep consistent environment
-
-        const responseMsg = insertedIds.length > 0
-          ? buildResponseMessage(result)
-          : 'Backend generated a response, but no valid scene objects were inserted.';
-        updateMessage(assistantId, {
-          content: responseMsg,
-          status: insertedIds.length > 0 ? 'complete' : 'error',
-          generatedObjectIds: insertedIds,
-        });
-      } else if (result.success && result.generated.length === 0) {
-        // Environmental settings intentionally NOT applied — keep consistent environment
-        updateMessage(assistantId, {
-          content: result.message || 'Backend generated a response, but no valid scene objects were inserted.',
-          status: 'error',
-        });
-      } else {
-        updateMessage(assistantId, {
-          content: result.message || 'Design failed. Check the AI server.',
-          status: 'error',
-        });
-      }
-    } catch (err) {
-      const errMsg = err instanceof Error ? err.message : 'Unknown error';
-      updateMessage(assistantId, {
-        content: `❌ Error: ${errMsg}\n\nMake sure the AI server is running:\n\`\`\`\ncd ai-server && python3 server.py\n\`\`\``,
-        status: 'error',
+      const r = await fetch(`${API_BASE}/api/v2/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: sessionId, message }),
       });
-      failTask(designTaskId, errMsg);
+      const data: PipelineResponse = await r.json();
+      handleResponse(data);
+    } catch (e) {
+      setPipelineState('error');
+      setErrorMsg(e instanceof Error ? e.message : 'Connection failed');
     } finally {
-      setProcessing(false);
+      setLoading(false);
     }
-  }, [input, pendingImages, isProcessing, objects, sendUserMessage, createAssistantMessage, updateMessage, setProcessing, clearGenerationQueue, initGenerationQueue, updateTaskStatus, completeTask, failTask, insertGeneratedSceneObjects, setPlacementPreview]);
+  }, [sessionId, handleResponse]);
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      handleSend();
+  const selectConcept = useCallback(async (conceptId: string) => {
+    if (!sessionId) return;
+    setLoading(true);
+    setPipelineState('analyzing');
+    try {
+      const r = await fetch(`${API_BASE}/api/v2/concepts/select`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: sessionId, concept_id: conceptId }),
+      });
+      const data: PipelineResponse = await r.json();
+      handleResponse(data);
+    } catch (e) {
+      setPipelineState('error');
+      setErrorMsg(e instanceof Error ? e.message : 'Connection failed');
+    } finally {
+      setLoading(false);
     }
-  };
+  }, [sessionId, handleResponse]);
+
+  const refineConcepts = useCallback(async (refinement: string) => {
+    if (!sessionId) return;
+    setLoading(true);
+    setPipelineState('generating_concepts');
+    setConcepts([]);
+    try {
+      const r = await fetch(`${API_BASE}/api/v2/concepts/refine`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: sessionId, refinement }),
+      });
+      const data: PipelineResponse = await r.json();
+      handleResponse(data);
+    } catch (e) {
+      setPipelineState('error');
+      setErrorMsg(e instanceof Error ? e.message : 'Connection failed');
+    } finally {
+      setLoading(false);
+    }
+  }, [sessionId, handleResponse]);
+
+  const submitParams = useCallback(async (answers: Record<string, string>) => {
+    if (!sessionId) return;
+    setLoading(true);
+    setPipelineState('generating_3d');
+    try {
+      const params: Record<string, unknown> = {};
+      Object.values(answers).forEach((v, i) => {
+        const num = parseFloat(v);
+        if (!isNaN(num)) {
+          params[i === 0 ? 'width' : 'height'] = num;
+        }
+      });
+      const r = await fetch(`${API_BASE}/api/v2/parameters`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: sessionId, parameters: params }),
+      });
+      const data: PipelineResponse = await r.json();
+      handleResponse(data);
+    } catch (e) {
+      setPipelineState('error');
+      setErrorMsg(e instanceof Error ? e.message : 'Connection failed');
+    } finally {
+      setLoading(false);
+    }
+  }, [sessionId, handleResponse]);
+
+  // ── Send handler ──────────────────────────────────────────────────────
+  const handleSend = useCallback(() => {
+    if (!input.trim() || loading) return;
+    sendChat(input.trim());
+    setInput('');
+  }, [input, loading, sendChat]);
+
+  // ── Reset ─────────────────────────────────────────────────────────────
+  const handleReset = useCallback(() => {
+    setSessionId(null);
+    setPipelineState('idle');
+    setConcepts([]);
+    setQuestions([]);
+    setStatusMsg('');
+    setErrorMsg('');
+    setAssetResult(null);
+    setInput('');
+  }, []);
 
   if (!isOpen) return null;
+
+  const isIdle = pipelineState === 'idle';
+  const isWorking = loading || ['parsing', 'generating_concepts', 'analyzing', 'generating_3d', 'cleaning_mesh', 'placing'].includes(pipelineState);
+  const showConcepts = pipelineState === 'awaiting_selection' && concepts.length > 0;
+  const showParams = pipelineState === 'collecting_params' && questions.length > 0;
+  const showDone = pipelineState === 'done';
+  const showError = pipelineState === 'error';
 
   return (
     <AnimatePresence>
       <motion.div
-        initial={{ opacity: 0, x: -30, scale: 0.95 }}
-        animate={{ opacity: 1, x: 0, scale: 1 }}
-        exit={{ opacity: 0, x: -30, scale: 0.95 }}
-        transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-        className="pointer-events-auto absolute left-[72px] bottom-[80px] top-[80px] w-[380px] z-30 flex flex-col"
+        initial={{ opacity: 0, x: -20 }}
+        animate={{ opacity: 1, x: 0 }}
+        exit={{ opacity: 0, x: -20 }}
+        transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+        className="pointer-events-auto absolute left-[72px] bottom-[88px] w-[340px] z-30"
       >
-        <div className="glass-strong rounded-2xl flex flex-col h-full overflow-hidden shadow-[0_8px_48px_rgba(0,0,0,0.5)]">
+        <div className="glass-strong rounded-2xl overflow-hidden shadow-[0_8px_40px_rgba(0,0,0,0.5)]">
 
           {/* ─── Header ─── */}
-          <div className="p-[14px] border-b border-white/5 flex items-center justify-between shrink-0">
-            <div className="flex items-center gap-[10px]">
-              <div className="w-[32px] h-[32px] rounded-xl bg-gradient-to-br from-primary/30 to-purple-500/20 flex items-center justify-center">
-                <span className="icon-filled text-primary text-[18px]">auto_awesome</span>
-              </div>
-              <div>
-                <h3 className="font-geist text-[14px] font-semibold text-on-surface leading-tight">AI Land Designer</h3>
-                <ServerStatus connected={serverStatus.connected} aiBrain={serverStatus.aiBrain} />
-              </div>
+          <div className="flex items-center justify-between px-4 py-3 border-b border-white/5">
+            <div className="flex items-center gap-2.5">
+              <div className={`w-1.5 h-1.5 rounded-full ${serverOnline ? 'bg-emerald-400' : 'bg-red-400'}`} />
+              <span className="text-xs font-geist font-medium text-on-surface/80 tracking-wide">
+                Jaza AI
+              </span>
             </div>
-            <div className="flex items-center gap-[4px]">
-              <button
-                onClick={() => setHealthOpen(!healthOpen)}
-                title="Scene health report"
-                className={`w-[28px] h-[28px] rounded-lg flex items-center justify-center transition-all ${healthOpen ? 'text-primary bg-primary/10' : 'text-on-surface-variant hover:text-on-surface hover:bg-white/10'}`}
-              >
-                <span className="icon text-[16px]">monitor_heart</span>
-              </button>
-              <button
-                onClick={clearMessages}
-                title="Clear chat"
-                className="w-[28px] h-[28px] rounded-lg flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-white/10 transition-all"
-              >
-                <span className="icon text-[16px]">delete_sweep</span>
-              </button>
-              <button
-                onClick={() => setMinimized(!isMinimized)}
-                className="w-[28px] h-[28px] rounded-lg flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-white/10 transition-all"
-              >
-                <span className="icon text-[16px]">{isMinimized ? 'expand_less' : 'expand_more'}</span>
-              </button>
+            <div className="flex items-center gap-1">
+              {!isIdle && (
+                <button
+                  onClick={handleReset}
+                  className="w-7 h-7 rounded-lg flex items-center justify-center text-on-surface-variant/40 hover:text-on-surface hover:bg-white/8 transition-all"
+                  title="New request"
+                >
+                  <span className="icon text-[15px]">refresh</span>
+                </button>
+              )}
               <button
                 onClick={togglePanel}
-                className="w-[28px] h-[28px] rounded-lg flex items-center justify-center text-on-surface-variant hover:text-red-400 hover:bg-red-500/10 transition-all"
+                className="w-7 h-7 rounded-lg flex items-center justify-center text-on-surface-variant/40 hover:text-on-surface hover:bg-white/8 transition-all"
               >
-                <span className="icon text-[16px]">close</span>
+                <span className="icon text-[15px]">close</span>
               </button>
             </div>
           </div>
 
-          {!isMinimized && (
-            <>
-              {/* ─── Messages ─── */}
-              <div ref={scrollRef} className="flex-1 overflow-y-auto p-[14px] space-y-0">
-                {messages.length === 0 && (
-                  <div className="flex flex-col items-center justify-center h-full text-center py-[32px]">
-                    <div className="w-[56px] h-[56px] rounded-2xl bg-gradient-to-br from-primary/20 to-emerald-500/10 flex items-center justify-center mb-[16px]">
-                      <span className="icon-filled text-primary/60 text-[28px]">landscape</span>
-                    </div>
-                    <p className="font-geist text-[13px] text-on-surface/80 font-medium mb-[6px]">AI Land Designer</p>
-                    <p className="font-geist text-[11px] text-on-surface-variant/50 leading-relaxed max-w-[260px]">
-                      I understand your scene — terrain, buildings, and all objects. Tell me what you want and I'll design it with perfect placement.
-                    </p>
-                    <div className="mt-[16px] space-y-[6px] w-full max-w-[260px]">
-                      {[
-                        'Add a wooden fence around my land',
-                        'Design a beautiful garden with flowers and trees',
-                        'Create a stone path from the gate to the house',
-                        'Make the whole property look beautiful',
-                        'Add ornamental iron fencing with a hedge inside',
-                      ].map((s) => (
-                        <button
-                          key={s}
-                          onClick={() => setInput(s)}
-                          className="w-full text-left px-[12px] py-[8px] rounded-lg bg-white/5 hover:bg-white/10 text-on-surface-variant text-[11px] font-geist transition-colors border border-white/5"
-                        >
-                          "{s}"
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-                {messages.map((msg) => (
-                  <ChatBubble key={msg.id} message={msg} />
+          {/* ─── Body ─── */}
+          <div className="px-4 py-3 space-y-3 max-h-[520px] overflow-y-auto">
+
+            {/* Status pill */}
+            {!isIdle && <StatusPill state={pipelineState} />}
+
+            {/* Status message */}
+            {statusMsg && !isIdle && !showConcepts && !showParams && (
+              <p className="text-[11px] text-on-surface-variant/50 font-geist leading-relaxed">
+                {statusMsg}
+              </p>
+            )}
+
+            {/* Error */}
+            {showError && errorMsg && (
+              <div className="px-3 py-2 rounded-lg bg-red-500/8 border border-red-500/15">
+                <p className="text-[11px] text-red-400/80 font-geist">{errorMsg}</p>
+              </div>
+            )}
+
+            {/* ─── Idle: Quick prompts ─── */}
+            {isIdle && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ delay: 0.1 }}
+                className="space-y-1.5"
+              >
+                <p className="text-[11px] text-on-surface-variant/40 font-geist mb-2">Quick start</p>
+                {QUICK_PROMPTS.map((p) => (
+                  <button
+                    key={p}
+                    onClick={() => { setInput(p); setTimeout(() => inputRef.current?.focus(), 50); }}
+                    className="w-full text-left px-3 py-2 rounded-lg text-xs font-geist text-on-surface-variant/70 hover:text-on-surface hover:bg-white/5 transition-all"
+                  >
+                    {p}
+                  </button>
                 ))}
-              </div>
+              </motion.div>
+            )}
 
-              {/* ─── Generation Queue ─── */}
-              <GenerationQueuePanel />
+            {/* ─── Concept Gallery ─── */}
+            {showConcepts && (
+              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+                <ConceptGallery
+                  concepts={concepts}
+                  onSelect={selectConcept}
+                  onRefine={refineConcepts}
+                  disabled={loading}
+                />
+              </motion.div>
+            )}
 
-              {/* ─── Scene Health Report ─── */}
-              {healthOpen && <SceneHealthPanel report={healthReport} />}
+            {/* ─── Parameter Questions ─── */}
+            {showParams && (
+              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+                <ParamQuestions
+                  questions={questions}
+                  onSubmit={submitParams}
+                  disabled={loading}
+                />
+              </motion.div>
+            )}
 
-              {/* ─── Placement Preview Controls ─── */}
-              <PreviewControls />
-
-              {/* ─── Pending Images ─── */}
-              {pendingImages.length > 0 && (
-                <div className="px-[14px] py-[8px] border-t border-white/5 shrink-0">
-                  <div className="flex gap-[6px] flex-wrap">
-                    {pendingImages.map((img) => (
-                      <ImageThumb key={img.id} src={img.dataUrl} onRemove={() => removePendingImage(img.id)} />
-                    ))}
-                  </div>
+            {/* ─── Done ─── */}
+            {showDone && assetResult && (
+              <motion.div
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="space-y-2"
+              >
+                <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-emerald-500/8 border border-emerald-500/15">
+                  <span className="icon text-emerald-400 text-[16px]">check_circle</span>
+                  <span className="text-xs text-emerald-300 font-geist font-medium">Asset ready</span>
                 </div>
-              )}
-
-              {/* ─── Input Area ─── */}
-              <div className="p-[12px] border-t border-white/5 shrink-0">
-                <div className={`flex items-end gap-[8px] rounded-xl px-[12px] py-[8px] transition-all duration-300 ${
-                  isProcessing ? 'ai-glow-active' : 'bg-white/5 border border-white/10 focus-within:border-primary/30'
-                }`}>
-                  {/* Image upload */}
-                  <button
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={isProcessing}
-                    className="w-[32px] h-[32px] rounded-lg flex items-center justify-center text-on-surface-variant hover:text-primary hover:bg-primary/10 transition-all shrink-0 disabled:opacity-30"
-                    title="Upload reference image"
-                  >
-                    <span className="icon text-[18px]">add_photo_alternate</span>
-                  </button>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    onChange={handleImageUpload}
-                    className="hidden"
-                  />
-
-                  {/* Text input */}
-                  <textarea
-                    value={input}
-                    onChange={(e) => setInput(e.target.value)}
-                    onKeyDown={handleKeyDown}
-                    disabled={isProcessing}
-                    placeholder="Tell me what to design..."
-                    className="flex-1 bg-transparent text-on-surface font-geist text-[13px] outline-none resize-none min-h-[32px] max-h-[80px] placeholder-on-surface-variant/40 disabled:opacity-40"
-                    rows={1}
-                  />
-
-                  {/* Send button */}
-                  <button
-                    onClick={handleSend}
-                    disabled={isProcessing || (!input.trim() && pendingImages.length === 0)}
-                    className={`w-[32px] h-[32px] rounded-lg flex items-center justify-center transition-all shrink-0 ${
-                      isProcessing
-                        ? 'bg-primary/20 text-primary animate-pulse cursor-wait'
-                        : 'bg-primary hover:bg-primary-container text-on-primary disabled:opacity-30 disabled:cursor-not-allowed shadow-[0_0_8px_rgba(173,198,255,0.2)]'
-                    }`}
-                  >
-                    <span className="icon text-[18px]">{isProcessing ? 'hourglass_top' : 'send'}</span>
-                  </button>
+                <div className="px-3 py-2 rounded-lg bg-white/3 space-y-1">
+                  <p className="text-[11px] text-on-surface/70 font-geist truncate">
+                    {(assetResult.name as string) || 'Generated Asset'}
+                  </p>
+                  <p className="text-[10px] text-on-surface-variant/40 font-geist">
+                    {(assetResult.category as string) || ''} · {((assetResult.style as string) || '').slice(0, 40)}
+                  </p>
                 </div>
+                <button
+                  onClick={handleReset}
+                  className="w-full py-2 rounded-lg bg-white/5 hover:bg-white/8 text-on-surface-variant/60 hover:text-on-surface text-xs font-geist transition-all"
+                >
+                  Create another
+                </button>
+              </motion.div>
+            )}
+
+            {/* ─── Working spinner ─── */}
+            {isWorking && (
+              <div className="flex justify-center py-4">
+                <div className="w-5 h-5 border-2 border-primary/20 border-t-primary/70 rounded-full animate-spin" />
               </div>
-            </>
+            )}
+          </div>
+
+          {/* ─── Input ─── */}
+          {(isIdle || showError) && (
+            <div className="px-4 pb-3 pt-0">
+              <div className={`
+                flex items-center gap-2 rounded-xl px-3 py-2 transition-all duration-300
+                bg-white/4 border border-white/8 focus-within:border-primary/25
+              `}>
+                <input
+                  ref={inputRef}
+                  type="text"
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(); } }}
+                  disabled={loading}
+                  placeholder="Describe what to create…"
+                  className="flex-1 bg-transparent text-on-surface font-geist text-[13px] outline-none placeholder-on-surface-variant/30 disabled:opacity-40"
+                />
+                <button
+                  onClick={handleSend}
+                  disabled={loading || !input.trim()}
+                  className={`
+                    w-7 h-7 rounded-lg flex items-center justify-center transition-all shrink-0
+                    ${loading
+                      ? 'bg-primary/15 text-primary/60 cursor-wait'
+                      : 'bg-primary/15 text-primary hover:bg-primary/25 disabled:opacity-20 disabled:cursor-not-allowed'
+                    }
+                  `}
+                >
+                  <span className="icon text-[16px]">{loading ? 'hourglass_top' : 'arrow_upward'}</span>
+                </button>
+              </div>
+            </div>
           )}
         </div>
       </motion.div>

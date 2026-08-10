@@ -22,6 +22,7 @@ export default function MagicWandBar() {
   const placementPreview = useAIChatStore((s) => s.placementPreview);
   const commitPlacementPreview = useAIChatStore((s) => s.commitPlacementPreview);
   const rejectPlacementPreview = useAIChatStore((s) => s.rejectPlacementPreview);
+  const workspacePanelOpen = useUIStore((s) => s.workspacePanelOpen);
 
   const isGenerating = generation.status === 'generating';
 
@@ -107,7 +108,7 @@ export default function MagicWandBar() {
 
     setTimeout(() => setGeneration({ status: 'idle', progress: '' }), 6000);
     setPrompt('');
-  }, [prompt, isGenerating, objects, setGeneration, setPlacementPreview, openPanel, isAIPanelOpen]);
+  }, [prompt, isGenerating, objects, setGeneration, setPlacementPreview, openPanel, isAIPanelOpen, insertGeneratedSceneObjects]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -121,7 +122,7 @@ export default function MagicWandBar() {
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1], delay: 0.4 }}
-      className="pointer-events-auto absolute bottom-[24px] left-[80px] right-[80px] z-20 flex justify-center"
+      className={`pointer-events-auto absolute bottom-[24px] left-[80px] right-[80px] z-20 flex justify-center transition-[right] duration-300 ease-jaza ${workspacePanelOpen ? 'min-[901px]:right-[316px]' : 'min-[901px]:right-[80px]'} max-[900px]:bottom-[16px] max-[900px]:right-[8px]`}
     >
       <div className="w-full max-w-[720px] flex flex-col items-center">
         <div className="w-full flex items-center gap-[10px]">
@@ -144,7 +145,7 @@ export default function MagicWandBar() {
 
           {/* Main prompt bar */}
           <div className={`
-            flex-1 relative overflow-hidden rounded-xl flex items-center px-[16px] py-[10px]
+            flex-1 relative overflow-hidden rounded-xl flex items-center px-[16px] py-[10px] max-md:px-[10px]
             transition-all duration-500 group
             ${isGenerating
               ? 'ai-glow-active'
@@ -160,7 +161,7 @@ export default function MagicWandBar() {
               <div className="absolute inset-0 shimmer pointer-events-none" />
             )}
 
-            <span className="icon-filled text-primary mr-[12px] text-[22px] shrink-0 relative z-10">
+            <span className="icon-filled text-primary mr-[12px] text-[22px] shrink-0 relative z-10 max-md:hidden">
               auto_awesome
             </span>
 
@@ -181,7 +182,7 @@ export default function MagicWandBar() {
               disabled={isGenerating || !prompt.trim()}
               className={`
                 relative z-10 font-geist text-[12px] font-semibold tracking-wide
-                px-[20px] py-[8px] rounded-lg transition-all duration-300 ml-[12px] shrink-0 whitespace-nowrap
+                px-[20px] py-[8px] rounded-lg transition-all duration-300 ml-[12px] shrink-0 whitespace-nowrap max-md:px-[14px] max-md:ml-[8px]
                 shadow-[0_0_10px_rgba(173,198,255,0.3)]
                 ${isGenerating
                   ? 'bg-primary/30 text-primary cursor-wait'

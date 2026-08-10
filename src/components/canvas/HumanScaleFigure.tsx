@@ -97,6 +97,7 @@ export default function HumanScaleFigure({ object, isSelected, objRef }: HumanSc
 
   return (
     <group
+      userData={{ sceneObjectId: object.id }}
       ref={(node) => {
         (groupRef as any).current = node;
         objRef?.(node);

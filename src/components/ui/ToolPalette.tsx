@@ -1,5 +1,6 @@
 import { motion } from 'framer-motion';
 import { useSceneStore } from '../../store/useSceneStore';
+import { useUIStore } from '../../store/useUIStore';
 import type { ToolMode } from '../../types/scene';
 
 interface ToolButtonProps {
@@ -41,6 +42,8 @@ function ToolButton({ icon, title, mode, filled, index }: ToolButtonProps) {
 }
 
 export default function ToolPalette() {
+  const buildPanelOpen = useUIStore((state) => state.buildPanelOpen);
+  const toggleBuildPanel = useUIStore((state) => state.toggleBuildPanel);
   const tools: { icon: string; title: string; mode: ToolMode; filled?: boolean }[] = [
     { icon: 'near_me', title: 'Select (V)', mode: 'select', filled: true },
     { icon: 'open_with', title: 'Move (G)', mode: 'move' },
@@ -54,9 +57,28 @@ export default function ToolPalette() {
       initial={{ opacity: 0, x: -20 }}
       animate={{ opacity: 1, x: 0 }}
       transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1], delay: 0.2 }}
-      className="pointer-events-auto absolute left-[16px] top-[30%] -translate-y-1/2"
+      className="pointer-events-auto absolute left-[16px] top-[112px] max-[900px]:top-[66px]"
     >
       <div className="glass rounded-full py-[12px] px-[6px] flex flex-col items-center gap-[8px]">
+        <motion.button
+          initial={{ opacity: 0, x: -10 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1], delay: 0.16 }}
+          onClick={toggleBuildPanel}
+          aria-pressed={buildPanelOpen}
+          aria-label={buildPanelOpen ? 'Hide Build panel' : 'Show Build panel'}
+          title={buildPanelOpen ? 'Hide Build panel' : 'Show Build panel'}
+          className={`w-[36px] h-[36px] rounded-full flex items-center justify-center transition-all duration-300 active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70 ${
+            buildPanelOpen
+              ? 'bg-primary/15 text-primary shadow-[0_0_10px_rgba(173,198,255,0.2)]'
+              : 'text-on-surface-variant hover:text-primary hover:bg-white/5'
+          }`}
+        >
+          <span className={buildPanelOpen ? 'icon-filled text-[20px]' : 'icon text-[20px]'}>construction</span>
+        </motion.button>
+
+        <div className="w-[24px] h-px bg-white/10 my-[2px]" />
+
         {tools.map((tool, i) => (
           <ToolButton key={tool.mode} index={i} {...tool} />
         ))}

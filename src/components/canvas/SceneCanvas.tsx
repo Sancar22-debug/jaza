@@ -1,11 +1,15 @@
-import { Canvas, useThree } from '@react-three/fiber';
+import { Canvas, useThree, type RootState } from '@react-three/fiber';
 import { OrbitControls, Environment } from '@react-three/drei';
-import { Suspense, useMemo, useEffect, useRef, type RefObject } from 'react';
+import { Suspense, useMemo, useEffect, useRef, type ComponentRef, type RefObject } from 'react';
 import * as THREE from 'three';
 import SceneObjects from './SceneObjects';
 import { useUIStore } from '../../store/useUIStore';
 import LandDrawingTool from './LandDrawingTool';
 import PlacementPreviewRenderer from './PlacementPreviewRenderer';
+import SceneExportController from './SceneExportController';
+import ViewportNavigationController from './ViewportNavigationController';
+
+type OrbitControlsInstance = ComponentRef<typeof OrbitControls>;
 
 interface LightingParams {
   ambientIntensity: number;
@@ -25,7 +29,7 @@ function getLightingFromSettings(timeOfDay: string, lightingVibe: string, isExte
   const vibe = lightingVibe.toLowerCase();
 
   // Base presets by time of day — default is a beautiful sunny day
-  let params: LightingParams = {
+  const params: LightingParams = {
     ambientIntensity: isExterior ? 0.75 : 0.9,
     ambientColor: isExterior ? '#eef2ff' : '#ffeedd',
     sunIntensity: isExterior ? 1.35 : 0.6,
@@ -111,6 +115,7 @@ function blendColors(base: string, overlay: string, factor: number): string {
 function useSceneTheme() {
   const environmentPreset = useUIStore((s) => s.environmentPreset);
   const envSettings = useUIStore((s) => s.environmentalSettings);
+  const backgroundColor = useUIStore((s) => s.sceneEnvironment.backgroundColor);
   const isExterior = environmentPreset === 'exterior';
   const tod = (envSettings?.timeOfDay || '').toLowerCase();
   const isNight = tod.includes('night') || tod.includes('midnight');
@@ -127,7 +132,7 @@ function useSceneTheme() {
     switch (themeMode) {
       case 'night':
         return {
-          background: '#060810',
+          background: backgroundColor,
           ground: '#060810',
           groundEmissive: '#060810',
           gridBg: 'rgba(0, 0, 0, 0)',
@@ -136,7 +141,7 @@ function useSceneTheme() {
         };
       case 'interior':
         return {
-          background: '#090b12',
+          background: backgroundColor,
           ground: '#090b12',
           groundEmissive: '#090b12',
           gridBg: 'rgba(0, 0, 0, 0)',
@@ -145,7 +150,7 @@ function useSceneTheme() {
         };
       case 'twilight':
         return {
-          background: '#1a1028',
+          background: backgroundColor,
           ground: '#1a1028',
           groundEmissive: '#1a1028',
           gridBg: 'rgba(0, 0, 0, 0)',
@@ -155,7 +160,7 @@ function useSceneTheme() {
       case 'sunny-day':
       default:
         return {
-          background: '#a9c8f0',
+          background: backgroundColor,
           ground: '#b8c5d6',
           groundEmissive: '#8facd6',
           gridBg: 'rgba(0, 0, 0, 0)',
@@ -163,7 +168,7 @@ function useSceneTheme() {
           gridSub: 'rgba(40, 55, 75, 0.25)',
         };
     }
-  }, [themeMode]);
+  }, [backgroundColor, themeMode]);
 
   return { colors, isExterior, isNight, isTwilight };
 }
@@ -172,6 +177,7 @@ function SceneLighting() {
   const environmentPreset = useUIStore((s) => s.environmentPreset);
   const envSettings = useUIStore((s) => s.environmentalSettings);
   const isExterior = environmentPreset === 'exterior';
+  const sceneEnvironment = useUIStore((s) => s.sceneEnvironment);
 
   const lights = useMemo(() => {
     if (envSettings?.timeOfDay) {
@@ -180,12 +186,15 @@ function SceneLighting() {
     return getLightingFromSettings('', '', isExterior);
   }, [envSettings, isExterior]);
 
+  const ambientIntensity = lights.ambientIntensity * sceneEnvironment.ambientIntensity;
+  const sunIntensity = lights.sunIntensity * sceneEnvironment.sunIntensity;
+
   return (
     <>
-      <ambientLight intensity={lights.ambientIntensity} color={lights.ambientColor} />
+      <ambientLight intensity={ambientIntensity} color={lights.ambientColor} />
       <directionalLight
         position={lights.sunPosition}
-        intensity={lights.sunIntensity}
+        intensity={sunIntensity}
         color={lights.sunColor}
         castShadow
         shadow-mapSize-width={2048}
@@ -324,22 +333,43 @@ function AxisIndicator() {
 }
 
 function BackgroundColor() {
-  const { colors, isExterior, isNight } = useSceneTheme();
-  const { gl, scene } = useThree();
+  const { colors } = useSceneTheme();
+  const fogDensity = useUIStore((s) => s.sceneEnvironment.fogDensity);
 
-  useEffect(() => {
-    const background = colors.background;
-    gl.setClearColor(background);
-    scene.fog = new THREE.FogExp2(background, (isExterior && !isNight) ? 0.00015 : 0.0007);
-    return () => {
-      scene.fog = null;
-    };
-  }, [colors.background, isExterior, isNight, gl, scene]);
-
-  return <color attach="background" args={[colors.background]} />;
+  return (
+    <>
+      <color attach="background" args={[colors.background]} />
+      <fogExp2 attach="fog" args={[colors.background, fogDensity]} />
+    </>
+  );
 }
 
-function SceneCameraController({ controlsRef }: { controlsRef: RefObject<any> }) {
+function configureRenderer(renderer: THREE.WebGLRenderer, exposure: number): void {
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = exposure;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+}
+
+function configureViewportCanvas(state: RootState): void {
+  state.gl.domElement.tabIndex = 0;
+  state.gl.domElement.setAttribute(
+    'aria-label',
+    '3D scene viewport. Use W A S D to move, Q and E for elevation, and Shift for faster movement.',
+  );
+}
+
+function RendererSettings() {
+  const exposure = useUIStore((s) => s.sceneEnvironment.exposure);
+  const { gl } = useThree();
+
+  useEffect(() => {
+    configureRenderer(gl, exposure);
+  }, [exposure, gl]);
+
+  return null;
+}
+
+function SceneCameraController({ controlsRef }: { controlsRef: RefObject<OrbitControlsInstance | null> }) {
   const focusRequest = useUIStore((s) => s.sceneFocusRequest);
   const clearSceneFocusRequest = useUIStore((s) => s.clearSceneFocusRequest);
   const { camera } = useThree();
@@ -371,11 +401,13 @@ function SceneCameraController({ controlsRef }: { controlsRef: RefObject<any> })
 export default function SceneCanvas() {
   const environmentPreset = useUIStore((s) => s.environmentPreset);
   const isExterior = environmentPreset === 'exterior';
-  const controlsRef = useRef<any>(null);
+  const sceneEnvironment = useUIStore((s) => s.sceneEnvironment);
+  const controlsRef = useRef<OrbitControlsInstance>(null);
 
   return (
     <div className="absolute inset-0 z-0">
       <Canvas
+        onCreated={configureViewportCanvas}
         shadows
         camera={{
           position: [60, 45, 60],
@@ -390,19 +422,30 @@ export default function SceneCanvas() {
         }}
       >
             <BackgroundColor />
+          <RendererSettings />
           <SceneLighting />
           <GroundPlane />
           <StableGrid />
           <AxisIndicator />
           <PlacementPreviewRenderer />
           <SceneCameraController controlsRef={controlsRef} />
+          <ViewportNavigationController controlsRef={controlsRef} />
+          <SceneExportController />
 
           <Suspense fallback={null}>
-            <Environment
-              preset={isExterior ? 'park' : 'apartment'}
-              background={false}
-              environmentIntensity={isExterior ? 0.9 : 0.7}
-            />
+            {sceneEnvironment.hdriUrl ? (
+              <Environment
+                files={sceneEnvironment.hdriUrl}
+                background={sceneEnvironment.showHdriBackground}
+                environmentIntensity={sceneEnvironment.environmentIntensity}
+              />
+            ) : (
+              <Environment
+                preset={isExterior ? 'park' : 'apartment'}
+                background={false}
+                environmentIntensity={sceneEnvironment.environmentIntensity}
+              />
+            )}
 
             <SceneObjects />
             <LandDrawingTool />
